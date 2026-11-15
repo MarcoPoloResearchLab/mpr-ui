@@ -24,11 +24,11 @@ This file gives backend rules for Python code. Obey root `AGENTS.md` and `.mprla
 
 ## Testing
 
-- For a behavior change, start with an integration test through the real HTTP, CLI, or public package entry point.
+- Apply the proportional test sequence in `.mprlab/POLICY.md`. Use integration tests for the changed public contract.
 - Use dependency injection for integration scenarios that are difficult to reproduce.
 - Keep the product logic under test real.
 - Use pytest.
-- Prefer black-box integration tests through CLI, HTTP, or public package entry points.
+- Exercise public contracts through CLI, HTTP, or public package entry points.
 - Use fixtures and `tmp_path` to isolate side effects.
 - Use focused unit tests for complex algorithms, calculations, and isolated logic when useful.
 - Require integration coverage of public behavior for product acceptance.
@@ -40,3 +40,10 @@ Use `.mprlab/POLICY.md` for validation.
 During the change, run the smallest Python target that validates the changed contract.
 
 When the repository contract includes it, lint must run mypy or pyright for typed Python surfaces.
+
+## Language Contract
+
+- Use `@dataclass(frozen=True)` or Pydantic when already in use.
+- Validate in constructors or edge adapters.
+- Use type hints throughout.
+- Use pytest for integration, end-to-end, and focused unit tests under the shared test-driven development rules.
