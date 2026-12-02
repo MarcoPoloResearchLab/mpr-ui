@@ -102,6 +102,7 @@ environments:
         resetStartPath: "/auth/password/reset/start"
         resetCompletePath: "/auth/password/reset/complete"
         invitationCompletePath: "/auth/password/invitation-acceptances"
+        invitationPreviewPath: "/auth/password/invitation-previews"
       account:
         passwordChangePath: "/auth/account/password/change"
         passwordLinkStartPath: "/auth/account/password/link/start"
@@ -121,6 +122,7 @@ Rules:
 - enabled Apple requires `startPath`, `returnTo`, and an approved `label`.
 - enabled password auth requires `loginPath`, `signupPath`, `verifyEmailPath`, `resetStartPath`, and `resetCompletePath` in `auth.password`.
 - `auth.password.invitationCompletePath` is optional. Configure it when the tenant provides an invitation recipient page. The invitation form requires it; other password flows do not.
+- `auth.password.invitationPreviewPath` enables display of a verified recipient email on the invitation form. The endpoint accepts `{ token }` and returns `{ email }` for a valid invitation.
 - account panels require every path in `auth.account`.
 - a disabled provider contains only `enabled: false`.
 - Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path.
@@ -225,7 +227,7 @@ Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `l
 ></mpr-password-auth>
 ```
 
-For a tenant account invitation, configure `auth.password.invitationCompletePath` as `/auth/password/invitation-acceptances` and serve a tenant-owned HTTPS recipient page containing:
+For a TAuth account invitation, configure `auth.password.invitationCompletePath` as `/auth/password/invitation-acceptances` and `auth.password.invitationPreviewPath` as `/auth/password/invitation-previews`. Serve a tenant-owned HTTPS recipient page with the invitation form.
 
 ```html
 <mpr-header id="invitation-auth" data-config-url="/config-ui.yaml"></mpr-header>
@@ -236,7 +238,7 @@ For a tenant account invitation, configure `auth.password.invitationCompletePath
 ></mpr-password-auth>
 ```
 
-Use the standard asset loading order above. TAuth directs the recipient to this page with `#token=<opaque>` appended to its URL. The component reads the fragment and removes its `token` parameter from browser history after taking ownership. Other fragment parameters remain. Application code selects the invitation page without reading or copying the token. Opening the link renders the form; only explicit submission sends `{ token, password }` to the configured endpoint. TAuth returns the signed-in profile and issues its normal session cookies. The existing owner emits `mpr-ui:auth:authenticated`; use that event for application navigation or hydration. The completed form clears secrets and disables its controls. A rejected request shows the normal failure state without authenticating the invitation recipient.
+Use the standard asset loading order above. TAuth directs the recipient to this page with `#token=<opaque>` appended to its URL. The component retains the token in memory and removes that parameter from browser history. The preview displays the verified email. The recipient chooses and confirms a password, then submits `{ token, password }` through the form. TAuth returns the signed-in profile and issues its normal session cookies. Use the owning controller's `mpr-ui:auth:authenticated` event for application navigation or hydration. The completed form clears its secrets. If the acceptance response is interrupted after the password is set, the recipient can sign in with that email and password.
 
 Set `locale="en"`, `locale="ru"`, or `locale="bg"` on the form for its invitation title, accept button, and field labels. A separate `<mpr-password-auth mode="login">` supplies email/password sign-in without account-creation tabs.
 

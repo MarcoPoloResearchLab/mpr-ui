@@ -5652,7 +5652,6 @@ test('F007: password auth modes submit through the owning controller without exp
   const PasswordAuthElement = global.customElements.get('mpr-password-auth');
   assert.ok(PasswordAuthElement, 'mpr-password-auth is defined');
   const authConfig = createPasswordAccountAuthConfig();
-  authConfig.password.invitationCompletePath = '/auth/password/invitation-acceptances';
   const normalizedOptions = library.createAuthOptions(authConfig);
   const modeCases = [
     { mode: 'login', values: { email: 'login@example.com', password: 'login-secret' } },
@@ -5660,7 +5659,6 @@ test('F007: password auth modes submit through the owning controller without exp
     { mode: 'verify-email', values: { token: 'verification-secret' } },
     { mode: 'reset-start', values: { email: 'reset@example.com' } },
     { mode: 'reset-complete', values: { token: 'reset-token-secret', password: 'reset-secret' } },
-    { mode: 'invitation-complete', values: { token: 'invitation-token-secret', password: 'invitation-password-secret' } },
   ];
 
   for (const modeCase of modeCases) {
@@ -6515,6 +6513,42 @@ test('invitation completion uses its configured route and authenticates through 
   assert.equal(controller.state.status, 'authenticated');
   assert.ok(host.__dispatchedEvents.some(event => event.type === 'mpr-ui:auth:authenticated'));
   assert.doesNotMatch(JSON.stringify(host.__dispatchedEvents), /invite-secret|new-password-secret/);
+  controller.destroy();
+});
+
+test('invitation preview sends only the token and validates identity without auth events', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const config = createPasswordAccountAuthConfig({ tauthUrl: 'https://auth.example.test', tenantId: 'invited-tenant' });
+  config.password.invitationPreviewPath = '/auth/password/invitation-previews';
+  const responses = [
+    { email: 'invited@example.test' },
+    { email: 'invited@example.test', unexpected: true },
+    { email: 'not an email' },
+  ];
+  const requests = [];
+  global.fetch = async function fetchPreview(url, options) {
+    requests.push({ url, options });
+    return { ok: true, status: 200, json: async () => responses.shift() };
+  };
+  const host = attachHostApi(new global.HTMLElement(), new Map());
+  const controller = library.createAuthHeader(host, config);
+  await flushAsync();
+  const initialEventCount = host.__dispatchedEvents.length;
+  assert.equal(await controller.previewPasswordInvitation('preview-secret'), 'invited@example.test');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await assert.rejects(controller.previewPasswordInvitation('preview-secret'), { code: 'mpr-ui.auth.password_invitation_preview_failed' });
+  }
+  assert.equal(requests.length, 3);
+  for (const request of requests) {
+    assert.equal(request.url, 'https://auth.example.test/auth/password/invitation-previews');
+    assert.equal(request.options.method, 'POST');
+    assert.equal(request.options.headers['X-TAuth-Tenant'], 'invited-tenant');
+    assert.deepEqual(JSON.parse(request.options.body), { token: 'preview-secret' });
+  }
+  assert.equal(controller.state.status, 'unauthenticated');
+  assert.equal(controller.state.profile, null);
+  assert.equal(host.__dispatchedEvents.length, initialEventCount);
   controller.destroy();
 });
 

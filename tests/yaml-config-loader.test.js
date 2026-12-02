@@ -311,8 +311,16 @@ test('loadYamlConfig accepts Google-only, Apple-only, and combined provider maps
   }
 });
 
-test('invitation completion path is optional and validates configured navigation paths', async () => {
-  for (const invitationPath of [undefined, '/auth/password/invitation-acceptances', 'https://unsafe.example/accept', '', null]) {
+test('invitation paths are optional and validate configured navigation paths', async () => {
+  for (const { key, validPath, path } of [
+    { key: 'invitationCompletePath', validPath: '/auth/password/invitation-acceptances', path: undefined },
+    { key: 'invitationCompletePath', validPath: '/auth/password/invitation-acceptances', path: '/auth/password/invitation-acceptances' },
+    { key: 'invitationCompletePath', validPath: '/auth/password/invitation-acceptances', path: 'https://unsafe.example/accept' },
+    { key: 'invitationCompletePath', validPath: '/auth/password/invitation-acceptances', path: '' },
+    { key: 'invitationCompletePath', validPath: '/auth/password/invitation-acceptances', path: null },
+    { key: 'invitationPreviewPath', validPath: '/auth/password/invitation-previews', path: '/auth/password/invitation-previews' },
+    { key: 'invitationPreviewPath', validPath: '/auth/password/invitation-previews', path: '//unsafe.example/preview' },
+  ]) {
     resetEnvironment();
     const config = createBaseConfig();
     const auth = config.environments[0].auth;
@@ -321,15 +329,15 @@ test('invitation completion path is optional and validates configured navigation
       loginPath: '/auth/password/login', signupPath: '/auth/password/signup', verifyEmailPath: '/auth/password/verify-email',
       resetStartPath: '/auth/password/reset/start', resetCompletePath: '/auth/password/reset/complete',
     };
-    if (invitationPath !== undefined) auth.password.invitationCompletePath = invitationPath;
+    if (path !== undefined) auth.password[key] = path;
     setupYamlEnvironment(config);
     const namespace = loadNamespace();
-    if (invitationPath === undefined || invitationPath === '/auth/password/invitation-acceptances') {
+    if (path === undefined || path === validPath) {
       const normalized = await namespace.loadYamlConfig();
-      assert.equal(normalized.auth.password.invitationCompletePath, invitationPath);
-      assert.equal(Object.hasOwn(normalized.auth.password, 'invitationCompletePath'), invitationPath !== undefined);
+      assert.equal(normalized.auth.password[key], path);
+      assert.equal(Object.hasOwn(normalized.auth.password, key), path !== undefined);
     } else {
-      await assert.rejects(namespace.loadYamlConfig(), /auth.password.invitationCompletePath/);
+      await assert.rejects(namespace.loadYamlConfig(), new RegExp(`auth\\.password\\.${key}`));
     }
   }
 });
