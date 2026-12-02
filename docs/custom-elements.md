@@ -155,7 +155,7 @@ Successful `login`, `verify-email`, `reset-complete`, and `invitation-complete` 
 ></mpr-password-auth>
 ```
 
-For `mode="invitation-complete"`, enable the password provider and configure `auth.password.invitationCompletePath`. This path is optional for other modes. The form renders an invitation title, challenge token, new password, and accept button in the selected locale. It sends `{ token, password }` to that path on submission and authenticates the owning controller with the returned profile. A successful invitation completion clears secrets and disables the completed form. A rejected request exposes the stable error code and clears secrets.
+For `mode="invitation-complete"`, enable the password provider and configure `auth.password.invitationCompletePath`. Set `auth.password.invitationPreviewPath` when the provider can verify the invitation and return its recipient email. The form displays that email as text and enables password entry after a successful preview. The recipient types and confirms a new password. Both password fields have a show and hide control. The form sends only `{ token, password }` when the passwords match and the recipient submits. Successful completion clears the token and passwords and authenticates the owning controller with the returned profile.
 
 ```html
 <mpr-password-auth
@@ -165,7 +165,7 @@ For `mode="invitation-complete"`, enable the password provider and configure `au
 ></mpr-password-auth>
 ```
 
-The tenant owns the HTTPS recipient route. TAuth appends `#token=<opaque>` to its URL; loading the page does not accept the invitation. The component consumes the token only into the form and removes it from browser history. The host selects this mode from its route without extracting the fragment. See the [invitation integration](integration-guide.md#password-and-account-actions) for configuration and lifecycle details.
+The tenant owns the HTTPS recipient route. TAuth appends `#token=<opaque>` to its URL. The component keeps the token in memory and removes the fragment parameter from browser history. The host selects this mode from its route. Only explicit submission accepts the invitation. See the [invitation integration](integration-guide.md#password-and-account-actions) for configuration and lifecycle details.
 
 ## mpr-account-panel
 

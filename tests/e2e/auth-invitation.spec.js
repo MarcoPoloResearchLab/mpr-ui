@@ -3,18 +3,21 @@ const { test, expect } = require('./support/browserCoverage');
 const { visitConfigLoaderFixture } = require('./support/fixturePage');
 
 const invitationPath = 'https://auth.fixture.test/auth/password/invitation-acceptances';
+const previewPath = 'https://auth.fixture.test/auth/password/invitation-previews';
+const authHeaders = { 'access-control-allow-credentials': 'true', 'access-control-allow-origin': 'https://static.fixture.test' };
 const localeCases = [
-  { locale: 'en', title: 'Accept your invitation', submit: 'Accept invitation', password: 'New password', token: 'Challenge token' },
-  { locale: 'ru', title: 'Принять приглашение', submit: 'Принять приглашение', password: 'Новый пароль', token: 'Код подтверждения' },
-  { locale: 'bg', title: 'Приемане на поканата', submit: 'Приемане на поканата', password: 'Нова парола', token: 'Код за потвърждение' },
+  { locale: 'en', title: 'Accept your invitation', submit: 'Accept invitation', password: 'New password', confirmation: 'Confirm password' },
+  { locale: 'ru', title: 'Принять приглашение', submit: 'Принять приглашение', password: 'Новый пароль', confirmation: 'Подтвердите пароль' },
+  { locale: 'bg', title: 'Приемане на поканата', submit: 'Приемане на поканата', password: 'Нова парола', confirmation: 'Потвърдете паролата' },
 ];
 
 /** Mounts a tenant invitation recipient form using its existing auth owner. */
-async function mountInvitation(page, locale) {
-  await page.evaluate(locale => {
+async function mountInvitation(page, locale, preview = false) {
+  await page.evaluate(({ locale, preview }) => {
     const owner = document.querySelector('#fixture-config-login-button');
     const config = JSON.parse(owner.getAttribute('auth-config'));
     config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+    if (preview) config.password.invitationPreviewPath = '/auth/password/invitation-previews';
     owner.setAttribute('auth-config', JSON.stringify(config));
     window.__invitationEvents = [];
     for (const eventName of ['mpr-ui:password-auth:submit', 'mpr-ui:password-auth:status', 'mpr-ui:auth:authenticated', 'mpr-ui:auth:error']) {
@@ -28,37 +31,46 @@ async function mountInvitation(page, locale) {
     form.setAttribute('auth-config', owner.getAttribute('auth-config'));
     form.setAttribute('token-fragment-parameter', 'token');
     document.body.append(form);
-  }, locale);
+  }, { locale, preview });
   return page.locator('#invitation-form');
 }
 
 for (const copy of localeCases) {
   test(`invitation form consumes a fragment only after mounting and authenticates in ${copy.locale}`, async ({ page }) => {
     const requests = [];
+    const previews = [];
     const requestURLs = [];
     page.on('request', request => requestURLs.push(request.url()));
+    await page.route(previewPath, async route => {
+      previews.push(route.request().postDataJSON());
+      await route.fulfill({ status: 200, headers: authHeaders, json: { email: 'invited@example.test' } });
+    });
     await page.route(invitationPath, async route => {
       requests.push({ body: route.request().postDataJSON(), headers: route.request().headers() });
       await route.fulfill({
         status: 200,
-        headers: { 'access-control-allow-credentials': 'true', 'access-control-allow-origin': 'https://static.fixture.test' },
+        headers: authHeaders,
         json: { user_id: 'invited-reader', user_email: 'invited@example.test', display: 'Invited reader' },
       });
     });
     await visitConfigLoaderFixture(page, 'auth=invitation#token=browser-invitation-secret&other=retained');
     expect(requests).toEqual([]);
-    const form = await mountInvitation(page, copy.locale);
+    expect(previews).toEqual([]);
+    const form = await mountInvitation(page, copy.locale, true);
     await expect(form.getByRole('heading', { name: copy.title, exact: true })).toBeVisible();
     await expect(form.locator('form')).toHaveAttribute('lang', copy.locale);
-    await expect(form.getByLabel(copy.token, { exact: true })).toHaveValue('browser-invitation-secret');
+    await expect(form.locator('[name=token]')).toHaveCount(0);
+    await expect(form.getByText('invited@example.test', { exact: true })).toBeVisible();
+    expect(previews).toEqual([{ token: 'browser-invitation-secret' }]);
     expect(new URL(page.url()).hash).toBe('#other=retained');
     expect(requests).toEqual([]);
     await form.getByLabel(copy.password, { exact: true }).fill('browser-new-password-secret');
+    await form.getByLabel(copy.confirmation, { exact: true }).fill('browser-new-password-secret');
     await form.getByRole('button', { name: copy.submit, exact: true }).click();
     await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
     await expect(form.getByRole('button', { name: copy.submit, exact: true })).toBeDisabled();
-    await expect(form.getByLabel(copy.token, { exact: true })).toHaveValue('');
     await expect(form.getByLabel(copy.password, { exact: true })).toHaveValue('');
+    await expect(form.getByLabel(copy.confirmation, { exact: true })).toHaveValue('');
     await expect(page.locator('#fixture-config-login-button')).toHaveAttribute('data-mpr-auth-status', 'authenticated');
     expect(requests).toHaveLength(1);
     expect(requests[0].body).toEqual({ token: 'browser-invitation-secret', password: 'browser-new-password-secret' });
@@ -70,26 +82,87 @@ for (const copy of localeCases) {
   });
 }
 
-test('rejected invitation keeps the owner signed out, clears secrets, and permits another explicit attempt', async ({ page }) => {
+test('an unusable invitation keeps the owner signed out and clears the form', async ({ page }) => {
   await visitConfigLoaderFixture(page, 'auth=invitation#token=invalid-invitation-secret');
   const form = await mountInvitation(page, 'en');
   await page.route(invitationPath, route => route.fulfill({
-    status: 400,
-    headers: { 'access-control-allow-credentials': 'true', 'access-control-allow-origin': 'https://static.fixture.test' },
-    json: { error: 'invitation_invalid' },
+    status: 401,
+    headers: authHeaders,
+    json: { error: 'invalid_challenge' },
   }));
   await form.getByLabel('New password', { exact: true }).fill('rejected-password-secret');
+  await form.getByLabel('Confirm password', { exact: true }).fill('rejected-password-secret');
   await form.getByRole('button', { name: 'Accept invitation', exact: true }).click();
   await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'error');
-  await expect(form.getByRole('status')).toHaveText('Unable to complete the request.');
-  await expect(form.getByRole('button', { name: 'Accept invitation', exact: true })).toBeEnabled();
-  await expect(form.getByLabel('Challenge token', { exact: true })).toHaveValue('');
+  await expect(form.getByRole('status')).toContainText('This invitation is no longer available.');
+  await expect(form.getByRole('button', { name: 'Accept invitation', exact: true })).toBeDisabled();
+  await expect(form.locator('[name=token]')).toHaveCount(0);
   await expect(form.getByLabel('New password', { exact: true })).toHaveValue('');
   await expect(page.locator('#fixture-config-login-button')).toHaveAttribute('data-mpr-auth-status', 'unauthenticated');
   const events = await page.evaluate(() => window.__invitationEvents);
   expect(events.some(event => event.type === 'mpr-ui:auth:authenticated')).toBe(false);
   expect(JSON.stringify(events)).not.toMatch(/invalid-invitation-secret|rejected-password-secret/);
 });
+
+test('a recipient can reveal, confirm, and retry a password without reentering the token', async ({ page }) => {
+  const acceptedRequests = [];
+  await page.route(invitationPath, async route => {
+    acceptedRequests.push(route.request().postDataJSON());
+    if (acceptedRequests.length === 1) {
+      await route.fulfill({ status: 503, headers: authHeaders, json: { error: 'temporarily_unavailable' } });
+    } else {
+      await route.fulfill({ status: 200, headers: authHeaders, json: { user_id: 'invited-reader', user_email: 'invited@example.test' } });
+    }
+  });
+  await visitConfigLoaderFixture(page, 'auth=invitation#token=retry-invitation-secret');
+  const form = await mountInvitation(page, 'en');
+  const password = form.getByLabel('New password', { exact: true });
+  const confirmation = form.getByLabel('Confirm password', { exact: true });
+  const accept = form.getByRole('button', { name: 'Accept invitation', exact: true });
+  await password.fill('browser-password-secret');
+  await confirmation.fill('mismatched-password');
+  await form.getByRole('button', { name: 'Show password', exact: true }).press('Enter');
+  await expect(password).toHaveAttribute('type', 'text');
+  await form.getByRole('button', { name: 'Hide password', exact: true }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  await accept.click();
+  await expect(form.getByRole('status')).toHaveText('Passwords do not match.');
+  await expect(confirmation).toBeFocused();
+  expect(acceptedRequests).toEqual([]);
+  await confirmation.fill('browser-password-secret');
+  await form.getByRole('button', { name: 'Show password confirmation', exact: true }).click();
+  await expect(confirmation).toHaveAttribute('type', 'text');
+  await accept.click();
+  await expect(form.getByRole('status')).toContainText("Couldn't confirm setup.");
+  await expect(confirmation).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('');
+  await expect(confirmation).toHaveValue('');
+  await password.fill('browser-password-secret');
+  await confirmation.fill('browser-password-secret');
+  await accept.click();
+  await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
+  expect(acceptedRequests).toEqual(Array(2).fill({ token: 'retry-invitation-secret', password: 'browser-password-secret' }));
+});
+
+for (const scenario of [
+  { title: 'missing link', fragment: '', expected: 'Open the setup link from your invitation email.' },
+  { title: 'expired link', fragment: '#token=expired-invitation-secret', previewStatus: 401, expected: 'This invitation is no longer available.' },
+  { title: 'unreachable preview', fragment: '#token=preview-retry-secret', previewStatus: 503, expected: "Couldn't check your invitation." },
+]) {
+  test(`${scenario.title} blocks invitation submission`, async ({ page }) => {
+    const previews = [];
+    await page.route(previewPath, async route => {
+      previews.push(route.request().postDataJSON());
+      await route.fulfill({ status: scenario.previewStatus, headers: authHeaders, json: { error: scenario.previewStatus === 401 ? 'invalid_challenge' : 'temporarily_unavailable' } });
+    });
+    await visitConfigLoaderFixture(page, `auth=invitation${scenario.fragment}`);
+    const form = await mountInvitation(page, 'en', true);
+    await expect(form.getByRole('status')).toContainText(scenario.expected);
+    await expect(form.getByRole('button', { name: 'Accept invitation', exact: true })).toBeDisabled();
+    await expect(form.locator('[name=token]')).toHaveCount(0);
+    expect(previews).toHaveLength(scenario.fragment ? 1 : 0);
+  });
+}
 
 
 test('an unconfigured invitation form rejects its mode without consuming the fragment', async ({ page }) => {

@@ -64,7 +64,7 @@
     "resetStartPath",
     "resetCompletePath",
   ]);
-  var AUTH_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath"]);
+  var AUTH_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath", "invitationPreviewPath"]);
   var AUTH_ACCOUNT_KEYS = Object.freeze([
     "passwordChangePath",
     "passwordLinkStartPath",
