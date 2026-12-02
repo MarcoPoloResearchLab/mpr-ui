@@ -6594,3 +6594,93 @@ test('invitation completion requires both token and password before contacting T
   assert.deepEqual(requests, []);
   controller.destroy();
 });
+
+test('password action boundaries preserve every nonempty password exactly across account flows', async () => {
+  const passwordCases = [' ', '\t', '\u00a0\u2003', 'x', ' e\u0301🔐é '];
+  const actionCases = [
+    { method: 'performPasswordAction', action: 'login', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performPasswordAction', action: 'signup', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performPasswordAction', action: 'reset-complete', fields: [['password', 'password']], request: { token: 'exact-reset-token' } },
+    { method: 'performPasswordAction', action: 'invitation-complete', fields: [['password', 'password']], request: { token: 'exact-invitation-token' } },
+    { method: 'performAccountAction', action: 'password-link-start', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performAccountAction', action: 'password-change', fields: [['currentPassword', 'current_password'], ['newPassword', 'new_password']], request: {} },
+  ];
+  for (const scenario of actionCases) {
+    for (const password of passwordCases) {
+      resetEnvironment();
+      const library = loadLibrary();
+      const config = createPasswordAccountAuthConfig();
+      config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+      const requests = [];
+      global.fetch = async function captureExactPassword(_url, options) {
+        requests.push(JSON.parse(options.body));
+        return { ok: true, status: 200, json: async () => ({ user_id: 'exact-account', user_email: 'exact@example.test' }) };
+      };
+      const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+      controller.setAuthenticatedForTesting({ user_id: 'exact-account', user_email: 'exact@example.test' });
+      const request = { ...scenario.request };
+      for (const [key] of scenario.fields) request[key] = password;
+      await controller[scenario.method](scenario.action, request);
+      assert.equal(requests.length, 1, `${scenario.action}: one request`);
+      for (const [, wireKey] of scenario.fields) {
+        assert.equal(requests[0][wireKey], password, `${scenario.action}: ${wireKey} remains exact`);
+      }
+      controller.destroy();
+    }
+  }
+});
+
+test('password action boundaries reject empty or nonstring passwords and retain token and email validation', async () => {
+  const actionCases = [
+    { method: 'performPasswordAction', action: 'login', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'signup', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'reset-complete', request: { token: 'reset-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'invitation-complete', request: { token: 'invitation-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performAccountAction', action: 'password-link-start', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performAccountAction', action: 'password-change', request: { newPassword: 'new-value' }, field: 'currentPassword', code: 'mpr-ui.auth.current_password_required' },
+    { method: 'performAccountAction', action: 'password-change', request: { currentPassword: 'current-value' }, field: 'newPassword', code: 'mpr-ui.auth.new_password_required' },
+  ];
+  resetEnvironment();
+  const library = loadLibrary();
+  const config = createPasswordAccountAuthConfig();
+  config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+  const requests = [];
+  global.fetch = async function unexpectedRequest(url) { requests.push(url); throw new Error('Unexpected password request'); };
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  controller.setAuthenticatedForTesting({ user_id: 'exact-account', user_email: 'exact@example.test' });
+  for (const scenario of actionCases) {
+    for (const value of ['', null, undefined, 0]) {
+      await assert.rejects(controller[scenario.method](scenario.action, { ...scenario.request, [scenario.field]: value }), { code: scenario.code });
+    }
+  }
+  for (const scenario of [
+    { action: 'login', request: { email: ' \t ', password: 'x' }, code: 'mpr-ui.auth.email_required' },
+    { action: 'invitation-complete', request: { token: ' \t ', password: 'x' }, code: 'mpr-ui.auth.challenge_required' },
+  ]) {
+    await assert.rejects(controller.performPasswordAction(scenario.action, scenario.request), { code: scenario.code });
+  }
+  assert.deepEqual(requests, []);
+  controller.destroy();
+});
+
+test('password policy violations preserve their typed code and user-facing service message only', async () => {
+  const fallback = "This password does not meet the application's requirements. Choose a different password.";
+  for (const scenario of [
+    { code: 'password_policy_violation', message: 'Use a tenant-approved password.', expected: 'Use a tenant-approved password.' },
+    { code: 'password_policy_violation', expected: fallback },
+    { code: 'password_policy_violation', message: ' \t ', expected: fallback },
+    { code: 'password_policy_violation', message: 42, expected: fallback },
+    { code: 'unrelated_error', message: 'Unrelated service message', expected: 'TAuth action failed' },
+  ]) {
+    resetEnvironment();
+    const library = loadLibrary();
+    const config = createPasswordAccountAuthConfig();
+    config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+    global.fetch = async function policyResponse() {
+      return { ok: false, status: 422, json: async () => ({ error: scenario.code, message: scenario.message, details: { minimum_length: 12, require_character_mix: true } }) };
+    };
+    const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+    await assert.rejects(controller.performPasswordAction('invitation-complete', { token: 'policy-invitation-token', password: ' ' }), { code: scenario.code, status: 422, message: scenario.expected });
+    controller.destroy();
+  }
+});

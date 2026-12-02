@@ -125,6 +125,9 @@
   var CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE =
     "token-fragment-parameter";
   var AUTH_FORM_STYLE_ID = "mpr-ui-auth-form-styles";
+  var PASSWORD_POLICY_VIOLATION_ERROR_CODE = "password_policy_violation";
+  var PASSWORD_POLICY_VIOLATION_MESSAGE =
+    "This password does not meet the application's requirements. Choose a different password.";
   var INVITATION_COMPLETE_MODE = "invitation-complete";
   var HIDE_PASSWORD_RESET_ATTRIBUTE = "hide-password-reset";
   var INVITATION_COMPLETE_PATH_REQUIRED_MESSAGE =
@@ -5980,9 +5983,17 @@
       return actionError;
     }
 
-    function requireActionString(request, key, code) {
+    function requireNonemptyActionString(request, key, code) {
       var value = request && typeof request === "object" ? request[key] : null;
-      if (typeof value !== "string" || value.trim() === "") {
+      if (typeof value !== "string" || value.length === 0) {
+        throw createTAuthActionError(code, key + " is required");
+      }
+      return value;
+    }
+
+    function requireActionString(request, key, code) {
+      var value = requireNonemptyActionString(request, key, code);
+      if (value.trim() === "") {
         throw createTAuthActionError(code, key + " is required");
       }
       return value;
@@ -6037,9 +6048,16 @@
               payload && typeof payload.error === "string"
                 ? payload.error
                 : failureCode;
+            var responseMessage = "TAuth action failed";
+            if (responseCode === PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
+              responseMessage =
+                typeof payload.message === "string" && payload.message.trim().length > 0
+                  ? payload.message
+                  : PASSWORD_POLICY_VIOLATION_MESSAGE;
+            }
             throw createTAuthActionError(
               responseCode,
-              "TAuth action failed",
+              responseMessage,
               response.status,
             );
           }
@@ -6119,7 +6137,7 @@
           body: function createLoginBody() {
             return {
               email: requireActionString(request, "email", "mpr-ui.auth.email_required"),
-              password: requireActionString(request, "password", "mpr-ui.auth.password_required"),
+              password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
             };
           },
           profile: true,
@@ -6130,7 +6148,7 @@
           body: function createSignupBody() {
             return {
               email: requireActionString(request, "email", "mpr-ui.auth.email_required"),
-              password: requireActionString(request, "password", "mpr-ui.auth.password_required"),
+              password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
               display_name: "",
               avatar_url: "",
             };
@@ -6163,7 +6181,7 @@
           body: function createResetCompleteBody() {
             return {
               token: requireActionString(request, "token", "mpr-ui.auth.challenge_required"),
-              password: requireActionString(request, "password", "mpr-ui.auth.password_required"),
+              password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
             };
           },
           profile: true,
@@ -6175,7 +6193,7 @@
         body: function createInvitationCompleteBody() {
           return {
             token: requireActionString(request, "token", "mpr-ui.auth.challenge_required"),
-            password: requireActionString(request, "password", "mpr-ui.auth.password_required"),
+            password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
           };
         },
         profile: true,
@@ -6270,12 +6288,12 @@
           path: options.account.passwordChangePath,
           body: function createPasswordChangeBody() {
             return {
-              current_password: requireActionString(
+              current_password: requireNonemptyActionString(
                 request,
                 "currentPassword",
                 "mpr-ui.auth.current_password_required",
               ),
-              new_password: requireActionString(
+              new_password: requireNonemptyActionString(
                 request,
                 "newPassword",
                 "mpr-ui.auth.new_password_required",
@@ -6290,7 +6308,7 @@
           body: function createPasswordLinkStartBody() {
             return {
               email: requireActionString(request, "email", "mpr-ui.auth.email_required"),
-              password: requireActionString(request, "password", "mpr-ui.auth.password_required"),
+              password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
               display_name: "",
               avatar_url: "",
             };
@@ -16996,6 +17014,17 @@
     });
   }
 
+  /**
+   * @param {MprUiError|null|undefined} error
+   * @param {string} defaultMessage
+   * @returns {string}
+   */
+  function authActionFailureMessage(error, defaultMessage) {
+    return error && error.code === PASSWORD_POLICY_VIOLATION_ERROR_CODE
+      ? error.message
+      : defaultMessage;
+  }
+
   function setAuthFormStatus(formElements, status, message, disabled) {
     formElements.form.setAttribute("data-status", status);
     formElements.statusElement.textContent = message;
@@ -17199,7 +17228,7 @@
               return;
             }
             var errorCode = error?.code || "mpr-ui.password_auth.action_failed";
-            var message = authContext.labels.failure;
+            var message = authActionFailureMessage(error, authContext.labels.failure);
             var disableForm = hostDisabled;
             if (invitationSetup) {
               invitationSetup.acceptance = null;
@@ -17469,7 +17498,7 @@
             setAuthFormStatus(
               formElements,
               "error",
-              authContext.labels.failure,
+              authActionFailureMessage(error, authContext.labels.failure),
               hostDisabled,
             );
             accountElement.setAttribute("data-mpr-account-panel-error", errorCode);
