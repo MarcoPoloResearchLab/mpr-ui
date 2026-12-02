@@ -5652,6 +5652,7 @@ test('F007: password auth modes submit through the owning controller without exp
   const PasswordAuthElement = global.customElements.get('mpr-password-auth');
   assert.ok(PasswordAuthElement, 'mpr-password-auth is defined');
   const authConfig = createPasswordAccountAuthConfig();
+  authConfig.password.invitationCompletePath = '/auth/password/invitation-acceptances';
   const normalizedOptions = library.createAuthOptions(authConfig);
   const modeCases = [
     { mode: 'login', values: { email: 'login@example.com', password: 'login-secret' } },
@@ -5659,6 +5660,7 @@ test('F007: password auth modes submit through the owning controller without exp
     { mode: 'verify-email', values: { token: 'verification-secret' } },
     { mode: 'reset-start', values: { email: 'reset@example.com' } },
     { mode: 'reset-complete', values: { token: 'reset-token-secret', password: 'reset-secret' } },
+    { mode: 'invitation-complete', values: { token: 'invitation-token-secret', password: 'invitation-password-secret' } },
   ];
 
   for (const modeCase of modeCases) {
@@ -6486,5 +6488,75 @@ test('B061: sign-out rejects a Google link exchange that is still pending', asyn
     (error) => error.code === 'mpr-ui.auth.recovery_lifecycle_changed',
   );
   assert.equal(controller.state.status, 'unauthenticated');
+  controller.destroy();
+});
+
+test('invitation completion uses its configured route and authenticates through the shared lifecycle', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const config = createPasswordAccountAuthConfig({ tauthUrl: 'https://auth.example.test', tenantId: 'invited-tenant' });
+  config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+  const requests = [];
+  global.fetch = async function acceptInvitation(url, options) {
+    requests.push({ url, options });
+    return { ok: true, status: 200, json: async () => ({ user_id: 'invited-id', user_email: 'invited@example.test' }) };
+  };
+  const host = attachHostApi(new global.HTMLElement(), new Map());
+  const controller = library.createAuthHeader(host, config);
+  const result = await controller.performPasswordAction('invitation-complete', { token: 'invite-secret', password: 'new-password-secret' });
+  assert.deepEqual(result, { action: 'invitation-complete', status: 'authenticated' });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://auth.example.test/auth/password/invitation-acceptances');
+  assert.equal(requests[0].options.method, 'POST');
+  assert.equal(requests[0].options.credentials, 'include');
+  assert.equal(requests[0].options.headers['X-TAuth-Tenant'], 'invited-tenant');
+  assert.deepEqual(JSON.parse(requests[0].options.body), { token: 'invite-secret', password: 'new-password-secret' });
+  assert.equal(controller.state.profile.user_id, 'invited-id');
+  assert.equal(controller.state.status, 'authenticated');
+  assert.ok(host.__dispatchedEvents.some(event => event.type === 'mpr-ui:auth:authenticated'));
+  assert.doesNotMatch(JSON.stringify(host.__dispatchedEvents), /invite-secret|new-password-secret/);
+  controller.destroy();
+});
+
+test('invitation completion rejects absent configuration before any request', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const config = createPasswordAccountAuthConfig();
+  const options = library.createAuthOptions(config);
+  assert.equal(Object.hasOwn(options.password, 'invitationCompletePath'), false);
+  const requests = [];
+  global.fetch = async function unexpectedRequest(url) { requests.push(url); throw new Error('unexpected request'); };
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  await assert.rejects(controller.performPasswordAction('invitation-complete', { token: 'invite-secret', password: 'new-password-secret' }), { code: 'mpr-ui.auth.config_value_required' });
+  assert.deepEqual(requests, []);
+  controller.destroy();
+});
+
+test('invitation config rejects invalid explicit paths at the runtime boundary', () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  for (const invitationCompletePath of ['', null, 'https://unsafe.example/accept', '//unsafe.example/accept']) {
+    const config = createPasswordAccountAuthConfig();
+    config.password.invitationCompletePath = invitationCompletePath;
+    assert.throws(() => library.createAuthOptions(config), /auth.password.invitationCompletePath/);
+  }
+});
+
+
+test('invitation completion requires both token and password before contacting TAuth', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const config = createPasswordAccountAuthConfig();
+  config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+  const requests = [];
+  global.fetch = async function unexpectedRequest(url) { requests.push(url); throw new Error('unexpected request'); };
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  for (const scenario of [
+    { request: { password: 'new-secret' }, code: 'mpr-ui.auth.challenge_required' },
+    { request: { token: 'invitation-secret' }, code: 'mpr-ui.auth.password_required' },
+  ]) {
+    await assert.rejects(controller.performPasswordAction('invitation-complete', scenario.request), { code: scenario.code });
+  }
+  assert.deepEqual(requests, []);
   controller.destroy();
 });

@@ -311,6 +311,29 @@ test('loadYamlConfig accepts Google-only, Apple-only, and combined provider maps
   }
 });
 
+test('invitation completion path is optional and validates configured navigation paths', async () => {
+  for (const invitationPath of [undefined, '/auth/password/invitation-acceptances', 'https://unsafe.example/accept', '', null]) {
+    resetEnvironment();
+    const config = createBaseConfig();
+    const auth = config.environments[0].auth;
+    auth.providers.password = { enabled: true };
+    auth.password = {
+      loginPath: '/auth/password/login', signupPath: '/auth/password/signup', verifyEmailPath: '/auth/password/verify-email',
+      resetStartPath: '/auth/password/reset/start', resetCompletePath: '/auth/password/reset/complete',
+    };
+    if (invitationPath !== undefined) auth.password.invitationCompletePath = invitationPath;
+    setupYamlEnvironment(config);
+    const namespace = loadNamespace();
+    if (invitationPath === undefined || invitationPath === '/auth/password/invitation-acceptances') {
+      const normalized = await namespace.loadYamlConfig();
+      assert.equal(normalized.auth.password.invitationCompletePath, invitationPath);
+      assert.equal(Object.hasOwn(normalized.auth.password, 'invitationCompletePath'), invitationPath !== undefined);
+    } else {
+      await assert.rejects(namespace.loadYamlConfig(), /auth.password.invitationCompletePath/);
+    }
+  }
+});
+
 test('F007: loadYamlConfig validates explicit password and account endpoint sections', async () => {
   resetEnvironment();
   const configPayload = createBaseConfig();

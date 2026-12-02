@@ -101,6 +101,7 @@ environments:
         verifyEmailPath: "/auth/password/verify-email"
         resetStartPath: "/auth/password/reset/start"
         resetCompletePath: "/auth/password/reset/complete"
+        invitationCompletePath: "/auth/password/invitation-acceptances"
       account:
         passwordChangePath: "/auth/account/password/change"
         passwordLinkStartPath: "/auth/account/password/link/start"
@@ -118,7 +119,8 @@ Rules:
 - `providers.google`, `providers.apple`, and `providers.password` are required. At least one provider is enabled.
 - enabled Google requires `clientId`, `loginPath`, and `noncePath`.
 - enabled Apple requires `startPath`, `returnTo`, and an approved `label`.
-- enabled password auth requires every path in `auth.password`.
+- enabled password auth requires `loginPath`, `signupPath`, `verifyEmailPath`, `resetStartPath`, and `resetCompletePath` in `auth.password`.
+- `auth.password.invitationCompletePath` is optional. Configure it when the tenant provides an invitation recipient page. The invitation form requires it; other password flows do not.
 - account panels require every path in `auth.account`.
 - a disabled provider contains only `enabled: false`.
 - Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path.
@@ -213,7 +215,7 @@ Apple Developer portal values belong to TAuth and deployment configuration. Brow
 
 ### Password and account actions
 
-Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `login`, `signup`, `verify-email`, `reset-start`, or `reset-complete`.
+Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `login`, `signup`, `verify-email`, `reset-start`, `reset-complete`, or `invitation-complete`.
 
 ```html
 <mpr-password-auth
@@ -222,6 +224,21 @@ Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `l
   token-fragment-parameter="token"
 ></mpr-password-auth>
 ```
+
+For a tenant account invitation, configure `auth.password.invitationCompletePath` as `/auth/password/invitation-acceptances` and serve a tenant-owned HTTPS recipient page containing:
+
+```html
+<mpr-header id="invitation-auth" data-config-url="/config-ui.yaml"></mpr-header>
+<mpr-password-auth
+  mode="invitation-complete"
+  auth-target="#invitation-auth"
+  token-fragment-parameter="token"
+></mpr-password-auth>
+```
+
+Use the standard asset loading order above. TAuth directs the recipient to this page with `#token=<opaque>` appended to its URL. The component reads the fragment and removes its `token` parameter from browser history after taking ownership. Other fragment parameters remain. Application code selects the invitation page without reading or copying the token. Opening the link renders the form; only explicit submission sends `{ token, password }` to the configured endpoint. TAuth returns the signed-in profile and issues its normal session cookies. The existing owner emits `mpr-ui:auth:authenticated`; use that event for application navigation or hydration. The completed form clears secrets and disables its controls. A rejected request shows the normal failure state without authenticating the invitation recipient.
+
+Set `locale="en"`, `locale="ru"`, or `locale="bg"` on the form for its invitation title, accept button, and field labels. A separate `<mpr-password-auth mode="login">` supplies email/password sign-in without account-creation tabs.
 
 Use `<mpr-account-panel>` for authenticated account actions. Set one explicit `action`: `password-change`, `password-link-start`, `password-link-verify`, `google-link`, `unlink`, or `disable`.
 
@@ -245,7 +262,7 @@ For `action="unlink"`, provide an `identities` JSON array containing exact
 a select control and submits the configured identity. Users do not type opaque
 provider subjects.
 
-Every password or account POST uses `credentials: "include"`, `X-Requested-With: XMLHttpRequest`, and `X-TAuth-Tenant`. Successful login, verification, and reset completion produce the same profile state and `mpr-ui:auth:*` events as Google login. Account disable clears that state.
+Every password or account POST uses `credentials: "include"`, `X-Requested-With: XMLHttpRequest`, and `X-TAuth-Tenant`. Successful login, verification, reset completion, and invitation completion produce the same profile state and `mpr-ui:auth:*` events as Google login. Account disable clears that state.
 
 Password and token values remain local to the immediate request. Do not copy them into attributes, events, storage, logs, diagnostics, or profiles. TAuth sends challenge links through Pingwin and puts each token in the URL fragment. Set `token-fragment-parameter="token"` only on the matching verification form. The component takes the token, removes the fragment from browser history, and keeps the value out of public events and profiles.
 

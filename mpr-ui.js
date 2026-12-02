@@ -53,6 +53,7 @@
     "resetStartPath",
     "resetCompletePath",
   ]);
+  var AUTH_CONFIG_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath"]);
   var AUTH_CONFIG_ACCOUNT_KEYS = Object.freeze([
     "passwordChangePath",
     "passwordLinkStartPath",
@@ -124,12 +125,17 @@
   var CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE =
     "token-fragment-parameter";
   var AUTH_FORM_STYLE_ID = "mpr-ui-auth-form-styles";
+  var INVITATION_COMPLETE_MODE = "invitation-complete";
+  var HIDE_PASSWORD_RESET_ATTRIBUTE = "hide-password-reset";
+  var INVITATION_COMPLETE_PATH_REQUIRED_MESSAGE =
+    "auth.password.invitationCompletePath is required for invitation completion";
   var PASSWORD_AUTH_MODES = Object.freeze([
     "login",
     "signup",
     "verify-email",
     "reset-start",
     "reset-complete",
+    INVITATION_COMPLETE_MODE,
   ]);
   var ACCOUNT_PANEL_ACTIONS = Object.freeze([
     "password-change",
@@ -168,6 +174,8 @@
     resetCompleteSuccess: "Your password has been reset.",
     resetCompleteTitle: "Choose a new password",
     resetCompleteSubmit: "Reset password",
+    invitationCompleteTitle: "Accept your invitation",
+    invitationCompleteSubmit: "Accept invitation",
     passwordChangeTitle: "Change password",
     passwordChangeSubmit: "Change password",
     passwordLinkStartTitle: "Add email sign-in",
@@ -212,6 +220,8 @@
       "resetCompleteSuccess": "Ваш пароль изменён.",
       "resetCompleteTitle": "Задать новый пароль",
       "resetCompleteSubmit": "Сбросить пароль",
+      "invitationCompleteTitle": "Принять приглашение",
+      "invitationCompleteSubmit": "Принять приглашение",
       "passwordChangeTitle": "Изменить пароль",
       "passwordChangeSubmit": "Изменить пароль",
       "passwordLinkStartTitle": "Добавить почту и пароль",
@@ -253,6 +263,8 @@
       "resetCompleteSuccess": "Паролата е променена.",
       "resetCompleteTitle": "Задаване на нова парола",
       "resetCompleteSubmit": "Възстановяване на паролата",
+      "invitationCompleteTitle": "Приемане на поканата",
+      "invitationCompleteSubmit": "Приемане на поканата",
       "passwordChangeTitle": "Промяна на паролата",
       "passwordChangeSubmit": "Промяна на паролата",
       "passwordLinkStartTitle": "Добавяне на имейл и парола",
@@ -440,9 +452,9 @@
    * @typedef {{ enabled: boolean }} PasswordAuthProviderConfig
    * @typedef {GoogleAuthProviderConfig|AppleAuthProviderConfig|PasswordAuthProviderConfig} AuthProviderConfig
    * @typedef {{ google: GoogleAuthProviderConfig, apple: AppleAuthProviderConfig, password: PasswordAuthProviderConfig }} AuthProviderMap
-   * @typedef {{ loginPath: string, signupPath: string, verifyEmailPath: string, resetStartPath: string, resetCompletePath: string }} PasswordAuthPathConfig
+   * @typedef {{ loginPath: string, signupPath: string, verifyEmailPath: string, resetStartPath: string, resetCompletePath: string, invitationCompletePath?: string }} PasswordAuthPathConfig
    * @typedef {{ passwordChangePath: string, passwordLinkStartPath: string, passwordLinkVerifyPath: string, googleLinkPath: string, unlinkPath: string, disablePath: string }} AccountAuthPathConfig
-   * @typedef {"login"|"signup"|"verify-email"|"reset-start"|"reset-complete"} PasswordAuthAction
+   * @typedef {"login"|"signup"|"verify-email"|"reset-start"|"reset-complete"|"invitation-complete"} PasswordAuthAction
    * @typedef {"password-change"|"password-link-start"|"password-link-verify"|"google-link"|"unlink"|"disable"} AccountAuthAction
    * @typedef {{ email?: string, password?: string, token?: string }} PasswordActionRequest
    * @typedef {{ currentPassword?: string, newPassword?: string, email?: string, password?: string, token?: string, credential?: string, nonceToken?: string, provider?: string, providerId?: string }} AccountActionRequest
@@ -804,12 +816,12 @@
     });
   }
 
-  function normalizeAuthPathConfig(authConfig, key, allowedKeys, scope) {
+  function normalizeAuthPathConfig(authConfig, key, allowedKeys, scope, optionalKeys) {
     if (!Object.prototype.hasOwnProperty.call(authConfig, key)) {
       return null;
     }
     var pathConfig = requireAuthConfigObject(authConfig[key], scope);
-    rejectUnknownAuthConfigKeys(pathConfig, allowedKeys, scope);
+    rejectUnknownAuthConfigKeys(pathConfig, allowedKeys.concat(optionalKeys), scope);
     var normalizedPaths = {};
     allowedKeys.forEach(function normalizeConfiguredPath(pathKey) {
       normalizedPaths[pathKey] = normalizeAuthNavigationPath(
@@ -817,6 +829,11 @@
         pathKey,
         scope,
       );
+    });
+    optionalKeys.forEach(function normalizeOptionalPath(pathKey) {
+      if (Object.prototype.hasOwnProperty.call(pathConfig, pathKey)) {
+        normalizedPaths[pathKey] = normalizeAuthNavigationPath(pathConfig, pathKey, scope);
+      }
     });
     return Object.freeze(normalizedPaths);
   }
@@ -860,12 +877,14 @@
       "password",
       AUTH_CONFIG_PASSWORD_KEYS,
       "auth.password",
+      AUTH_CONFIG_PASSWORD_OPTIONAL_KEYS,
     );
     var accountConfig = normalizeAuthPathConfig(
       authConfig,
       "account",
       AUTH_CONFIG_ACCOUNT_KEYS,
       "auth.account",
+      [],
     );
     if (passwordProvider.enabled && !passwordConfig) {
       throw createAuthConfigError(
@@ -6093,6 +6112,17 @@
           failureCode: "mpr-ui.auth.password_reset_complete_failed",
         },
       };
+      actionDefinitions[INVITATION_COMPLETE_MODE] = {
+        path: options.password.invitationCompletePath,
+        body: function createInvitationCompleteBody() {
+          return {
+            token: requireActionString(request, "token", "mpr-ui.auth.challenge_required"),
+            password: requireActionString(request, "password", "mpr-ui.auth.password_required"),
+          };
+        },
+        profile: true,
+        failureCode: "mpr-ui.auth.password_invitation_complete_failed",
+      };
       var definition = actionDefinitions[action];
       if (!definition) {
         return Promise.reject(
@@ -6101,6 +6131,12 @@
             "Password action is invalid",
           ),
         );
+      }
+      if (!definition.path) {
+        return Promise.reject(createAuthConfigError(
+          AUTH_CONFIG_ERROR_CODES.VALUE_REQUIRED,
+          INVITATION_COMPLETE_PATH_REQUIRED_MESSAGE,
+        ));
       }
       var requestBody;
       try {
@@ -16286,6 +16322,14 @@
           Object.freeze({ key: "email", label: labels.email, type: "email", autocomplete: "email" }),
         ]),
       }),
+      [INVITATION_COMPLETE_MODE]: Object.freeze({
+        title: labels.invitationCompleteTitle,
+        submit: labels.invitationCompleteSubmit,
+        fields: Object.freeze([
+          Object.freeze({ key: "token", label: labels.token, type: "text", autocomplete: "one-time-code", secret: true }),
+          Object.freeze({ key: "password", label: labels.newPassword, type: "password", autocomplete: "new-password", secret: true }),
+        ]),
+      }),
       "reset-complete": Object.freeze({
         title: labels.resetCompleteTitle,
         submit: labels.resetCompleteSubmit,
@@ -16810,6 +16854,7 @@
             PASSWORD_AUTH_MODE_ATTRIBUTE,
             AUTH_COMPONENT_TARGET_ATTRIBUTE,
             CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE,
+            HIDE_PASSWORD_RESET_ATTRIBUTE,
             "disabled",
           ];
         }
@@ -16881,6 +16926,12 @@
           var authContext;
           try {
             authContext = requireAuthComponentOptions(this, "password");
+            if (mode === INVITATION_COMPLETE_MODE && !authContext.options.password.invitationCompletePath) {
+              throw createAuthConfigError(
+                AUTH_CONFIG_ERROR_CODES.VALUE_REQUIRED,
+                INVITATION_COMPLETE_PATH_REQUIRED_MESSAGE,
+              );
+            }
           } catch (error) {
             renderAuthComponentError(this, "data-mpr-password-auth-error", error);
             return;
@@ -16904,7 +16955,8 @@
             "reset-complete": { mode: "reset-start", label: authContext.labels.newResetLink },
           }[mode];
           var navigationButton = null;
-          if (navigationDefinition) {
+          var hideResetNavigation = mode === "login" && this.hasAttribute(HIDE_PASSWORD_RESET_ATTRIBUTE);
+          if (navigationDefinition && !hideResetNavigation) {
             navigationButton = documentObject.createElement("button");
             navigationButton.type = "button";
             navigationButton.className = "mpr-auth-form__navigation";
@@ -16955,7 +17007,7 @@
                   "success",
                   mode === "reset-start" ? authContext.labels.resetStartSuccess :
                     mode === "reset-complete" ? authContext.labels.resetCompleteSuccess : authContext.labels.success,
-                  hostDisabled || mode === "reset-start" || mode === "reset-complete",
+                  hostDisabled || mode === "reset-start" || mode === "reset-complete" || mode === INVITATION_COMPLETE_MODE,
                 );
                 if (navigationButton) {
                   navigationButton.disabled = hostDisabled;
