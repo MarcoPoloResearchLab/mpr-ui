@@ -64,6 +64,7 @@
     "resetStartPath",
     "resetCompletePath",
   ]);
+  var AUTH_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath"]);
   var AUTH_ACCOUNT_KEYS = Object.freeze([
     "passwordChangePath",
     "passwordLinkStartPath",
@@ -338,15 +339,20 @@
     });
   }
 
-  function buildAuthPathConfig(authPayload, sectionKey, allowedKeys, scope) {
+  function buildAuthPathConfig(authPayload, sectionKey, allowedKeys, scope, optionalKeys) {
     if (!Object.prototype.hasOwnProperty.call(authPayload, sectionKey)) {
       return null;
     }
     var sectionPayload = requireObject(authPayload, sectionKey, SECTION_AUTH);
-    rejectUnknownKeys(sectionPayload, allowedKeys, scope);
+    rejectUnknownKeys(sectionPayload, allowedKeys.concat(optionalKeys), scope);
     var normalizedPaths = {};
     allowedKeys.forEach(function buildPath(key) {
       normalizedPaths[key] = requireNavigationPath(sectionPayload, key, scope);
+    });
+    optionalKeys.forEach(function normalizeOptionalPath(key) {
+      if (Object.prototype.hasOwnProperty.call(sectionPayload, key)) {
+        normalizedPaths[key] = requireNavigationPath(sectionPayload, key, scope);
+      }
     });
     return Object.freeze(normalizedPaths);
   }
@@ -439,12 +445,14 @@
       "password",
       AUTH_PASSWORD_KEYS,
       SECTION_AUTH_PASSWORD,
+      AUTH_PASSWORD_OPTIONAL_KEYS,
     );
     var account = buildAuthPathConfig(
       authPayload,
       "account",
       AUTH_ACCOUNT_KEYS,
       SECTION_AUTH_ACCOUNT,
+      [],
     );
     if (providers.password.enabled && !password) {
       throw new Error(CONFIG_FILE_LABEL + " missing auth.password");

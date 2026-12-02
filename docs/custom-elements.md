@@ -31,7 +31,7 @@ Serve `/config-ui.yaml`. Render `<mpr-header data-config-url="/config-ui.yaml">`
 - `providers.google`: Explicit Google provider object. Enabled Google requires `clientId`, `loginPath`, and `noncePath`.
 - `providers.apple`: Explicit Apple provider object. Enabled Apple requires `startPath`, `returnTo`, and an Apple-approved `label`.
 - `providers.password`: Explicit password provider object. Enabled password auth requires the complete `auth.password` path section.
-- `password`: Explicit login, signup, email verification, reset-start, and reset-complete paths.
+- `password`: Explicit login, signup, email verification, reset-start, and reset-complete paths, with optional `invitationCompletePath` for tenant account invitations.
 - `account`: Explicit password-change, password-link, Google-link, unlink, and disable paths.
 
 All three provider keys are required. A disabled provider contains only `{ "enabled": false }`. `returnTo` accepts `current-url`, `current-origin`, or a same-origin path. The config edge rejects unsafe targets, unknown fields, and incomplete provider settings.
@@ -124,11 +124,13 @@ Browser config and diagnostics contain no Apple service IDs, team IDs, key IDs, 
 
 Required attributes:
 
-- `mode`: `login`, `signup`, `verify-email`, `reset-start`, or `reset-complete`.
+- `mode`: `login`, `signup`, `verify-email`, `reset-start`, `reset-complete`, or `invitation-complete`.
 - `auth-config`: Applied by `mpr-ui-config.js`.
 - `auth-target`: Selector for the owning `<mpr-header>` or `<mpr-login-button>` when the form is not nested inside that auth surface.
 
-Optional `disabled` prevents input and submission. For `verify-email` and `reset-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain email values, passwords, or challenge tokens.
+Optional `disabled` prevents input and submission. For `verify-email`, `reset-complete`, and `invitation-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain email values, passwords, or challenge tokens.
+
+Set `hide-password-reset` on a standalone `mode="login"` form when the tenant offers password sign-in without password recovery.
 
 The form uses border-box width. It stays inside its owning auth surface at narrow browser widths. In an owning auth surface, the email panel provides sign-in and account-creation tabs. The panel opens below the provider controls. It does not change the header size or page position.
 
@@ -142,9 +144,9 @@ A successful reset request shows a neutral email confirmation. It does not authe
 A failed reset completion shows “Send a new reset link”. This action opens `reset-start` and clears the challenge token.
 A successful reset completion shows a confirmation and disables the completed form.
 
-TAuth sends signup and reset links through Pingwin. The target page selects the matching form and sets `token-fragment-parameter="token"`. The token remains absent from attributes, events, diagnostics, profiles, server requests, and response bodies.
+TAuth sends signup, reset, and tenant account invitation links through Pingwin. The target page selects the matching form and sets `token-fragment-parameter="token"`. The token remains absent from attributes, events, diagnostics, profiles, navigation requests, and response bodies. Only the immediate verification or completion POST contains it.
 
-Successful `login`, `verify-email`, and `reset-complete` actions update the owning controller and emit the ordinary `mpr-ui:auth:*` lifecycle. `signup` and `reset-start` emit `mpr-ui:account:challenge-issued` from the owning auth host with only the action, accepted status, and expiry time.
+Successful `login`, `verify-email`, `reset-complete`, and `invitation-complete` actions update the owning controller and emit the ordinary `mpr-ui:auth:*` lifecycle. `signup` and `reset-start` emit `mpr-ui:account:challenge-issued` from the owning auth host with only the action, accepted status, and expiry time.
 
 ```html
 <mpr-password-auth
@@ -152,6 +154,18 @@ Successful `login`, `verify-email`, and `reset-complete` actions update the owni
   auth-target="#site-header"
 ></mpr-password-auth>
 ```
+
+For `mode="invitation-complete"`, enable the password provider and configure `auth.password.invitationCompletePath`. This path is optional for other modes. The form renders an invitation title, challenge token, new password, and accept button in the selected locale. It sends `{ token, password }` to that path on submission and authenticates the owning controller with the returned profile. A successful invitation completion clears secrets and disables the completed form. A rejected request exposes the stable error code and clears secrets.
+
+```html
+<mpr-password-auth
+  mode="invitation-complete"
+  auth-target="#site-header"
+  token-fragment-parameter="token"
+></mpr-password-auth>
+```
+
+The tenant owns the HTTPS recipient route. TAuth appends `#token=<opaque>` to its URL; loading the page does not accept the invitation. The component consumes the token only into the form and removes it from browser history. The host selects this mode from its route without extracting the fragment. See the [invitation integration](integration-guide.md#password-and-account-actions) for configuration and lifecycle details.
 
 ## mpr-account-panel
 
