@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 const { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
+const { mergeScriptCovs } = require('@bcoe/v8-coverage');
 const { createCoverageMap } = require('istanbul-lib-coverage');
 const v8ToIstanbul = require('v8-to-istanbul');
 
@@ -98,8 +99,8 @@ function readCoverageEntries(coverageFilePath) {
 }
 
 async function mergeBrowserCoverage() {
-  const targetPaths = new Set(TARGETS.map(function mapTarget(target) {
-    return target.filePath;
+  const scriptsByTarget = new Map(TARGETS.map(function mapTarget(target) {
+    return [target.filePath, new Map()];
   }));
   const coverageMap = createCoverageMap({});
   const coverageFiles = collectCoverageFiles(COVERAGE_RESULTS_ROOT);
@@ -114,15 +115,31 @@ async function mergeBrowserCoverage() {
       if (!isObject(entry)) {
         continue;
       }
-      const resolvedPath = resolveCoveragePath(entry.url);
-      if (!resolvedPath || !targetPaths.has(resolvedPath)) {
+      const targetPath = resolveCoveragePath(entry.url);
+      const scriptsBySource = scriptsByTarget.get(targetPath);
+      if (!scriptsBySource) {
         continue;
       }
-      const converter = v8ToIstanbul(resolvedPath, 0, {
-        source: typeof entry.source === 'string' ? entry.source : undefined,
+      const source = typeof entry.source === 'string' ? entry.source : undefined;
+      let scripts = scriptsBySource.get(source);
+      if (!scripts) {
+        scripts = [];
+        scriptsBySource.set(source, scripts);
+      }
+      scripts.push({
+        scriptId: entry.scriptId,
+        url: targetPath,
+        functions: Array.isArray(entry.functions) ? entry.functions : [],
       });
+    }
+  }
+
+  for (const [targetPath, scriptsBySource] of scriptsByTarget) {
+    for (const [source, scripts] of scriptsBySource) {
+      const merged = mergeScriptCovs(scripts);
+      const converter = v8ToIstanbul(targetPath, 0, { source });
       await converter.load();
-      converter.applyCoverage(Array.isArray(entry.functions) ? entry.functions : []);
+      converter.applyCoverage(merged.functions);
       coverageMap.merge(converter.toIstanbul());
     }
   }
