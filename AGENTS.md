@@ -92,11 +92,11 @@ All rules for validation, error handling, invariants, and “confident programmi
 
 ### 7. Testing
 
-- Perform semantic testing of components visibility and payout correctness using Playwright.
+- For a selected browser check, verify component visibility and payout behavior through Playwright.
 - Node test harness (`npm test`) runs browser automation.
 - Use table-driven test cases.
-- Use black-box integration tests for browser behavior and visibility.
-- Use focused unit tests for complex internal logic when useful.
+- Select a one-off browser check when the task needs real rendering or interaction evidence.
+- Use fast unit tests of expected business behavior as the routine suite.
 
 ### 8. Documentation
 
@@ -233,7 +233,7 @@ All rules for validation, error handling, invariants, and “confident programmi
 - Dependency injection for I/O.
 - Table-driven tests.
 - Mock external boundaries via interfaces.
-- Use real, integration tests with comprehensive coverage
+- Build coverage with fast unit tests of expected business behavior.
 
 ---
 
@@ -356,8 +356,8 @@ All rules for validation, error handling, invariants, and “confident programmi
 - Use `pytest` with table-driven tests.
 - Isolate side effects with fixtures.
 - Use `tmp_path` for filesystem operations (no pollution).
-- Use black-box integration tests for public API contracts.
-- Use focused unit tests for complex internal logic when useful.
+- Select a one-off integration check when the public API contract needs transport evidence.
+- Use fast unit tests of expected business behavior as the routine suite.
 - CI gate: `pytest -q`, `mypy --strict domain service`.
 
 ---
@@ -379,10 +379,13 @@ Root `AGENTS.md` is the agent entrypoint. Shared rules live under `.mprlab/`.
 
 Read `.mprlab/POLICY.md` for every task.
 Read the following files only when their condition applies.
-Read each selected guide in full before its first applicable action.
+Open each selected guide and read its full contents before acting. If the output is truncated, read the remaining chunks.
+Follow required references at every depth, including Markdown links and named files in prose or tables. Apply the conditions in each document. A scoped reference selects the named section or record.
+Resolve relative links from the document that contains them and explicit repository paths from the repository root. Reuse content already read in this context, including when a link leads back to it.
+Before the dependent action, apply the requirements you found. If a required reference is unavailable, identify it and the affected action, and continue independent work.
 
 - Before edits: `.mprlab/PLANNING.md`.
-- For technical prose: `.mprlab/AGENTS.DOCS.md` and `.mprlab/TERMINOLOGY.md`.
+- Before editing repository technical prose: `.mprlab/AGENTS.DOCS.md` and `.mprlab/TERMINOLOGY.md`.
 - For explicitly required ASD-STE100 compliance: `.mprlab/AGENTS.STE.md`.
 - For application onboarding or user-interface behavior: `.mprlab/AGENTS.PRODUCT.md`.
 - For deployment manifests, release, publication, deployment, or native preparation: `.mprlab/AGENTS.DEPLOYMENT.md`.
