@@ -9,12 +9,13 @@ For other rights, contact [legal@mprlab.com](mailto:legal@mprlab.com) through th
 
 ## See it working
 
-- [Component gallery](https://ui.mprlab.com/demo/components.html): menus, themes, settings, catalogs, cards, and legal documents.
-- [Collection/detail workspace](https://ui.mprlab.com/demo/entity-workspace.html): navigation, selection, entity cards, and a detail drawer.
-- [Authentication demo](https://ui.mprlab.com/demo/tauth-demo.html): provider controls, password forms, account actions, and diagnostics.
+- [Demo overview](https://ui.mprlab.com/): start with the video library preview.
+- [Components](https://ui.mprlab.com/demo/components.html): navigation, themes, settings, catalogs, cards, and legal documents.
+- [Workspace](https://ui.mprlab.com/demo/entity-workspace.html): browse playlists, filter and select videos, and inspect details.
+- [Authentication](https://ui.mprlab.com/demo/tauth-demo.html): try provider chooser variants, then explore header or standalone sign-in and account actions.
 
-The gallery and provider chooser support static preview.
-Authentication completion requires TAuth and the configured provider services.
+The component gallery, workspace, and provider chooser run on the static preview.
+Sign-in and account actions require TAuth and the configured provider services.
 See the [demo guide](docs/demo-index-auth.md) for local setup and verification.
 
 ## What you can build
