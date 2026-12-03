@@ -126,8 +126,6 @@
     "token-fragment-parameter";
   var AUTH_FORM_STYLE_ID = "mpr-ui-auth-form-styles";
   var PASSWORD_POLICY_VIOLATION_ERROR_CODE = "password_policy_violation";
-  var PASSWORD_POLICY_VIOLATION_MESSAGE =
-    "This password does not meet the application's requirements. Choose a different password.";
   var INVITATION_COMPLETE_MODE = "invitation-complete";
   var PASSWORD_RESET_START_MODE = "reset-start";
   var PASSWORD_RESET_COMPLETE_MODE = "reset-complete";
@@ -190,6 +188,7 @@
     invitationCompletionUncertain: "Couldn't confirm setup. If you already set a password, try signing in with email.",
     confirmPassword: "Confirm password",
     passwordMismatch: "Passwords do not match.",
+    passwordPolicyViolation: "This password does not meet the application's requirements. Choose a different password.",
     showPassword: "Show password",
     hidePassword: "Hide password",
     showPasswordConfirmation: "Show password confirmation",
@@ -247,6 +246,7 @@
       "invitationCompletionUncertain": "Не удалось подтвердить настройку. Если вы уже задали пароль, попробуйте войти по электронной почте.",
       "confirmPassword": "Подтвердите пароль",
       "passwordMismatch": "Пароли не совпадают.",
+      "passwordPolicyViolation": "Этот пароль не соответствует требованиям приложения. Выберите другой пароль.",
       "showPassword": "Показать пароль",
       "hidePassword": "Скрыть пароль",
       "showPasswordConfirmation": "Показать подтверждение пароля",
@@ -301,6 +301,7 @@
       "invitationCompletionUncertain": "Настройката не можа да бъде потвърдена. Ако вече сте задали парола, опитайте да влезете с имейл.",
       "confirmPassword": "Потвърдете паролата",
       "passwordMismatch": "Паролите не съвпадат.",
+      "passwordPolicyViolation": "Паролата не отговаря на изискванията на приложението. Изберете друга парола.",
       "showPassword": "Показване на паролата",
       "hidePassword": "Скриване на паролата",
       "showPasswordConfirmation": "Показване на потвърждението на паролата",
@@ -487,7 +488,7 @@
   ]);
 
   /**
-   * @typedef {{ code?: string, status?: number }} MprUiErrorMetadata
+   * @typedef {{ code?: string, status?: number, hasPasswordPolicyMessage?: true }} MprUiErrorMetadata
    * @typedef {Error & MprUiErrorMetadata} MprUiError
    * @typedef {"apple"|"google"|"email"} AuthProviderId
    * @typedef {"current-url"|"current-origin"|string} AppleReturnTargetPolicy
@@ -6116,16 +6117,22 @@
               payload && typeof payload.error === "string"
                 ? payload.error
                 : failureCode;
-            var responseMessage = "TAuth action failed";
             if (responseCode === PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
-              responseMessage =
-                typeof payload.message === "string" && payload.message.trim().length > 0
-                  ? payload.message
-                  : PASSWORD_POLICY_VIOLATION_MESSAGE;
+              var hasPolicyMessage =
+                typeof payload.message === "string" && payload.message.trim().length > 0;
+              var policyError = createTAuthActionError(
+                responseCode,
+                hasPolicyMessage ? payload.message : AUTH_FORM_LABELS.passwordPolicyViolation,
+                response.status,
+              );
+              if (hasPolicyMessage) {
+                Object.defineProperty(policyError, "hasPasswordPolicyMessage", { value: true });
+              }
+              throw policyError;
             }
             throw createTAuthActionError(
               responseCode,
-              responseMessage,
+              "TAuth action failed",
               response.status,
             );
           }
@@ -16992,16 +16999,13 @@
     }
   }
 
-  function resolvePasswordResetSetup(hostElement, controller) {
-    var parameterName = hostElement.getAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE);
-    validateChallengeFragmentParameter(parameterName);
+  function resolvePasswordResetSetup(hostElement, controller, parameterName, challengeToken) {
     var context = JSON.stringify([
       hostElement.getAttribute(AUTH_COMPONENT_TARGET_ATTRIBUTE),
       hostElement.getAttribute(AUTH_CONFIG_ATTRIBUTE),
       parameterName,
     ]);
     var previousSetup = passwordResetSetups.get(hostElement);
-    var challengeToken = takeChallengeTokenFragment(hostElement, parameterName);
     if (challengeToken === null && previousSetup?.context === context && previousSetup.controller === controller) {
       return previousSetup;
     }
@@ -17136,13 +17140,14 @@
 
   /**
    * @param {MprUiError|null|undefined} error
-   * @param {string} defaultMessage
+   * @param {{ failure: string, passwordPolicyViolation: string }} labels
    * @returns {string}
    */
-  function authActionFailureMessage(error, defaultMessage) {
-    return error && error.code === PASSWORD_POLICY_VIOLATION_ERROR_CODE
-      ? error.message
-      : defaultMessage;
+  function authActionFailureMessage(error, labels) {
+    if (error?.code !== PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
+      return labels.failure;
+    }
+    return error.hasPasswordPolicyMessage ? error.message : labels.passwordPolicyViolation;
   }
 
   function setAuthFormStatus(formElements, status, message, disabled) {
@@ -17254,7 +17259,10 @@
           clearNodeContents(this);
           var mode = this.getAttribute(PASSWORD_AUTH_MODE_ATTRIBUTE);
           var completingInvitation = mode === INVITATION_COMPLETE_MODE;
-          var completingLinkedReset = mode === PASSWORD_RESET_COMPLETE_MODE && this.hasAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE);
+          var resetFragmentParameter = mode === PASSWORD_RESET_COMPLETE_MODE
+            ? this.getAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE)
+            : null;
+          var completingLinkedReset = resetFragmentParameter !== null;
           if (!completingInvitation) {
             clearInvitationSetup(this);
           }
@@ -17273,8 +17281,13 @@
             return;
           }
           var authContext;
+          var resetLinkToken = null;
           try {
             authContext = requireAuthComponentOptions(this, "password");
+            if (completingLinkedReset) {
+              validateChallengeFragmentParameter(resetFragmentParameter);
+              resetLinkToken = takeChallengeTokenFragment(this, resetFragmentParameter);
+            }
             if ((mode === PASSWORD_RESET_START_MODE || mode === PASSWORD_RESET_COMPLETE_MODE) && authContext.options.password.resetEnabled === false) {
               throw createAuthComponentError(PASSWORD_RESET_DISABLED_ERROR_CODE, PASSWORD_RESET_DISABLED_MESSAGE);
             }
@@ -17305,7 +17318,10 @@
             if (completingInvitation) {
               invitationSetup = resolveInvitationSetup(this, authContext.controller);
             } else if (completingLinkedReset) {
-              passwordResetSetup = resolvePasswordResetSetup(this, authContext.controller);
+              passwordResetSetup = resolvePasswordResetSetup(
+                this, authContext.controller, resetFragmentParameter, resetLinkToken,
+              );
+              resetLinkToken = null;
             } else {
               applyChallengeTokenFragment(this, formElements.inputs, authContext.locale);
             }
@@ -17372,7 +17388,7 @@
               return;
             }
             var errorCode = error?.code || "mpr-ui.password_auth.action_failed";
-            var message = authActionFailureMessage(error, authContext.labels.failure);
+            var message = authActionFailureMessage(error, authContext.labels);
             var disableForm = hostDisabled;
             if (invitationSetup) {
               invitationSetup.acceptance = null;
@@ -17673,7 +17689,7 @@
             setAuthFormStatus(
               formElements,
               "error",
-              authActionFailureMessage(error, authContext.labels.failure),
+              authActionFailureMessage(error, authContext.labels),
               hostDisabled,
             );
             accountElement.setAttribute("data-mpr-account-panel-error", errorCode);

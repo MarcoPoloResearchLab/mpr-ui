@@ -6,8 +6,10 @@ const resetURL = 'https://auth.fixture.test/auth/password/reset/complete';
 const authHeaders = { 'access-control-allow-credentials': 'true', 'access-control-allow-origin': 'https://static.fixture.test' };
 const replacementPassword = '  New café password  ';
 
-async function mountReset(page, { mode = 'reset-complete', linked = true, resetEnabled = true, disabled = false } = {}) {
-  await page.evaluate(({ mode, linked, resetEnabled, disabled }) => {
+async function mountReset(page, {
+  mode = 'reset-complete', linked = true, resetEnabled = true, disabled = false, fragmentParameter = 'token',
+} = {}) {
+  await page.evaluate(({ mode, linked, resetEnabled, disabled, fragmentParameter }) => {
     const owner = document.querySelector('#fixture-config-login-button');
     const config = JSON.parse(owner.getAttribute('auth-config'));
     config.password.resetEnabled = resetEnabled;
@@ -21,10 +23,10 @@ async function mountReset(page, { mode = 'reset-complete', linked = true, resetE
     form.setAttribute('mode', mode);
     form.setAttribute('auth-target', '#fixture-config-login-button');
     form.setAttribute('auth-config', owner.getAttribute('auth-config'));
-    if (linked) form.setAttribute('token-fragment-parameter', 'token');
+    if (linked) form.setAttribute('token-fragment-parameter', fragmentParameter);
     if (disabled) form.setAttribute('disabled', '');
     document.body.append(form);
-  }, { mode, linked, resetEnabled, disabled });
+  }, { mode, linked, resetEnabled, disabled, fragmentParameter });
   return page.locator('#reset-form');
 }
 
@@ -219,6 +221,28 @@ for (const transition of ['navigation', 'disconnect', 'auth target', 'auth optio
     expect(requests).toEqual([]);
   });
 }
+
+test('disabled recovery discards its link token before recovery can be enabled again', async ({ page }) => {
+  const requests = [];
+  page.on('request', request => { if (request.url() === resetURL) requests.push(request.url()); });
+  await visitConfigLoaderFixture(page, 'auth=reset#challenge=disabled-reset-secret&other=retained');
+  const form = await mountReset(page, { resetEnabled: false, fragmentParameter: 'challenge' });
+  await expect(form).toHaveAttribute('data-mpr-password-auth-error', 'mpr-ui.auth.password_reset_disabled');
+  expect(new URL(page.url()).hash).toBe('#other=retained');
+  await expect(form.locator('form')).toHaveCount(0);
+
+  await form.evaluate(element => {
+    const owner = document.querySelector('#fixture-config-login-button');
+    const config = JSON.parse(owner.getAttribute('auth-config'));
+    config.password.resetEnabled = true;
+    const enabledConfig = JSON.stringify(config);
+    owner.setAttribute('auth-config', enabledConfig);
+    element.setAttribute('auth-config', enabledConfig);
+  });
+  await expect(form.getByRole('button', { name: 'Reset password', exact: true })).toBeDisabled();
+  await expect(form.getByRole('button', { name: 'Send a new reset link', exact: true })).toBeVisible();
+  expect(requests).toEqual([]);
+});
 
 for (const resetEnabled of [false, true]) {
   test(`shared login recovery navigation follows resetEnabled=${resetEnabled}`, async ({ page }) => {

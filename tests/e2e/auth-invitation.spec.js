@@ -5,10 +5,20 @@ const { visitConfigLoaderFixture } = require('./support/fixturePage');
 const invitationPath = 'https://auth.fixture.test/auth/password/invitation-acceptances';
 const previewPath = 'https://auth.fixture.test/auth/password/invitation-previews';
 const authHeaders = { 'access-control-allow-credentials': 'true', 'access-control-allow-origin': 'https://static.fixture.test' };
+const englishPolicyFallback = "This password does not meet the application's requirements. Choose a different password.";
 const localeCases = [
-  { locale: 'en', title: 'Accept your invitation', submit: 'Accept invitation', password: 'New password', confirmation: 'Confirm password' },
-  { locale: 'ru', title: 'Принять приглашение', submit: 'Принять приглашение', password: 'Новый пароль', confirmation: 'Подтвердите пароль' },
-  { locale: 'bg', title: 'Приемане на поканата', submit: 'Приемане на поканата', password: 'Нова парола', confirmation: 'Потвърдете паролата' },
+  {
+    locale: 'en', title: 'Accept your invitation', submit: 'Accept invitation', password: 'New password',
+    confirmation: 'Confirm password', policyFallback: englishPolicyFallback,
+  },
+  {
+    locale: 'ru', title: 'Принять приглашение', submit: 'Принять приглашение', password: 'Новый пароль',
+    confirmation: 'Подтвердите пароль', policyFallback: 'Этот пароль не соответствует требованиям приложения. Выберите другой пароль.',
+  },
+  {
+    locale: 'bg', title: 'Приемане на поканата', submit: 'Приемане на поканата', password: 'Нова парола',
+    confirmation: 'Потвърдете паролата', policyFallback: 'Паролата не отговаря на изискванията на приложението. Изберете друга парола.',
+  },
 ];
 
 /** Mounts a tenant invitation recipient form using its existing auth owner. */
@@ -256,41 +266,61 @@ test('exact nonempty passwords survive invitation confirmation, sign-in, and pas
   ]);
 });
 
-test('tenant policy errors show the service sentence as text and a stable account-form fallback', async ({ page }) => {
-  const policyMessage = '<strong>Choose a tenant-approved password.</strong>';
-  await page.route(invitationPath, route => route.fulfill({
-    status: 422,
-    headers: authHeaders,
-    json: { error: 'password_policy_violation', message: policyMessage, details: { minimum_length: 12, require_character_mix: true } },
-  }));
-  await visitConfigLoaderFixture(page, 'auth=invitation#token=policy-invitation-token');
-  const invitation = await mountInvitation(page, 'en');
-  await invitation.getByLabel('New password', { exact: true }).fill(' ');
-  await invitation.getByLabel('Confirm password', { exact: true }).fill(' ');
-  await invitation.getByRole('button', { name: 'Accept invitation', exact: true }).click();
-  await expect(invitation).toHaveAttribute('data-mpr-password-auth-error', 'password_policy_violation');
-  await expect(invitation.getByRole('status')).toHaveText(policyMessage);
-  await expect(invitation.locator('strong')).toHaveCount(0);
-  await expect(invitation.getByRole('button', { name: 'Accept invitation', exact: true })).toBeEnabled();
-  await page.route('https://auth.fixture.test/auth/account/password/change', route => route.fulfill({
-    status: 422,
-    headers: authHeaders,
-    json: { error: 'password_policy_violation', details: { minimum_length: 12, require_character_mix: true } },
-  }));
-  await page.evaluate(() => {
-    const owner = document.querySelector('#fixture-config-login-button');
-    window.MPRUI.testing.authenticate(owner, { user_id: 'policy-reader', user_email: 'policy@example.test' });
-    const change = document.createElement('mpr-account-panel');
-    change.id = 'policy-change';
-    change.setAttribute('action', 'password-change');
-    change.setAttribute('auth-target', '#fixture-config-login-button');
-    change.setAttribute('auth-config', owner.getAttribute('auth-config'));
-    document.body.append(change);
+for (const copy of localeCases) {
+  test(`tenant policy errors preserve service text and use the ${copy.locale} fallback`, async ({ page }) => {
+    const serviceMessage = '<strong>Choose a tenant-approved password.</strong>';
+    /** @type {string | undefined} */
+    let invitationMessage;
+    await page.route(invitationPath, route => route.fulfill({
+      status: 422,
+      headers: authHeaders,
+      json: { error: 'password_policy_violation', message: invitationMessage },
+    }));
+    await visitConfigLoaderFixture(page, 'auth=invitation#token=policy-invitation-token');
+    const invitation = await mountInvitation(page, copy.locale);
+    const acceptInvitation = invitation.getByRole('button', { name: copy.submit, exact: true });
+    for (const { message, expected } of [
+      { message: serviceMessage, expected: serviceMessage },
+      { message: undefined, expected: copy.policyFallback },
+    ]) {
+      invitationMessage = message;
+      await invitation.getByLabel(copy.password, { exact: true }).fill(' ');
+      await invitation.getByLabel(copy.confirmation, { exact: true }).fill(' ');
+      await acceptInvitation.click();
+      await expect(invitation.getByRole('status')).toHaveText(expected);
+      await expect(invitation).toHaveAttribute('data-mpr-password-auth-error', 'password_policy_violation');
+      await expect(invitation.locator('strong')).toHaveCount(0);
+      await expect(acceptInvitation).toBeEnabled();
+    }
+
+    let accountMessage;
+    await page.route('https://auth.fixture.test/auth/account/password/change', route => route.fulfill({
+      status: 422,
+      headers: authHeaders,
+      json: { error: 'password_policy_violation', message: accountMessage },
+    }));
+    await page.evaluate(locale => {
+      const owner = document.querySelector('#fixture-config-login-button');
+      window.MPRUI.testing.authenticate(owner, { user_id: 'policy-reader', user_email: 'policy@example.test' });
+      const change = document.createElement('mpr-account-panel');
+      change.id = 'policy-change';
+      change.setAttribute('action', 'password-change');
+      change.setAttribute('locale', locale);
+      change.setAttribute('auth-target', '#fixture-config-login-button');
+      change.setAttribute('auth-config', owner.getAttribute('auth-config'));
+      document.body.append(change);
+    }, copy.locale);
+    const change = page.locator('#policy-change');
+    for (const { message, expected } of [
+      { message: ' \t ', expected: copy.policyFallback },
+      { message: englishPolicyFallback, expected: englishPolicyFallback },
+    ]) {
+      accountMessage = message;
+      await change.locator('input[name=currentPassword]').fill(' ');
+      await change.getByLabel(copy.password, { exact: true }).fill('x');
+      await change.locator('button[type=submit]').click();
+      await expect(change.getByRole('status')).toHaveText(expected);
+      await expect(change).toHaveAttribute('data-mpr-account-panel-error', 'password_policy_violation');
+    }
   });
-  const change = page.locator('#policy-change');
-  await change.getByLabel('Current password', { exact: true }).fill(' ');
-  await change.getByLabel('New password', { exact: true }).fill('x');
-  await change.getByRole('button', { name: 'Change password', exact: true }).click();
-  await expect(change).toHaveAttribute('data-mpr-account-panel-error', 'password_policy_violation');
-  await expect(change.getByRole('status')).toHaveText("This password does not meet the application's requirements. Choose a different password.");
-});
+}
