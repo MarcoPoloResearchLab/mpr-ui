@@ -4,12 +4,10 @@ The repository demos divide the public library into focused, runnable surfaces.
 
 | Page | Capabilities | Runtime |
 | --- | --- | --- |
-| [`/index.html`](../index.html) | Config-driven header with Google, Apple, and email actions. Bands, cards, footer sections, and theme switcher | Static preview or TAuth stack |
-| [`/demo/components.html`](../demo/components.html) | Header, footer, standalone dropdowns, both placements, all section modes, theme toggle, settings, sites, band, card, legal document | Static preview |
-| [`/demo/auth-provider-chooser.html`](../demo/auth-provider-chooser.html) | Google, Apple, and email chooser in icon-row and stack variants. Safe event output | Static preview |
-| [`/demo/tauth-demo.html`](../demo/tauth-demo.html) | Google and password auth, account actions, user menu, auth diagnostics | TAuth stack |
-| [`/demo/standalone.html`](../demo/standalone.html) | Provider-aware standalone auth owner and authenticated user menu | TAuth stack |
-| [`/demo/entity-workspace.html`](../demo/entity-workspace.html) | Workspace layout, sidebar, rail, tiles, workspace, entity cards, selection state, and detail drawer | TAuth stack |
+| [Overview](../index.html) | Shared navigation and featured video library preview | Static preview |
+| [Components](../demo/components.html) | Header, footer, sectioned dropdowns, theme controls, settings, sites, bands, cards, and legal documents | Static preview |
+| [Workspace](../demo/entity-workspace.html) | Playlist navigation, selection, filtering, pagination, and the detail drawer with sample JSON data | Static preview |
+| [Authentication](../demo/tauth-demo.html) | Provider chooser variants, header or standalone sign-in, password forms, account actions, user menu, and diagnostics | Static provider preview. Sign-in and account actions use TAuth |
 
 ## Static preview
 
@@ -21,9 +19,8 @@ npm run demo:serve
 
 Open `http://127.0.0.1:4177/`. The server sends `Cache-Control: no-store` for local demo assets.
 
-The static environment in [`../demo/config-ui.yaml`](../demo/config-ui.yaml) enables Google, Apple, and password presentation. It makes all three provider actions visible. It does not provide auth routes, credentials, cookies, or provider completion.
-
-The provider chooser is an intent-only component. It emits provider and email-mode events, but it does not create an auth controller or authenticate a user.
+The overview links directly to the workspace. The workspace loads the bundled sample JSON over HTTP.
+Authentication starts on Providers. This view displays Google, Apple, and email options and records provider and email-mode intents locally. Sign-in and Account use the configured TAuth session and endpoints.
 
 ## HTTP TAuth stack
 
@@ -63,7 +60,7 @@ The gHTTP frontend proxies authentication routes and serves current repository f
 
 Full demo startup currently stops because TAuth rejects the root `tenants` list in `demo/tauth-config.yaml`.
 This existing configuration gap also prevents signup acceptance through this stack.
-The header, standalone, password/account, and entity-workspace pages are navigation targets inside the intended stack.
+Use Authentication to try header or standalone sign-in and the account actions.
 The disposable local account uses `demo@mprlab.local` and `mpr-ui-demo`.
 
 ### Private delivery owner
@@ -102,7 +99,7 @@ This test does not qualify certificate verification or external SMTP providers.
 
 ## Canonical browser contract
 
-Auth-bearing pages load assets in this order:
+The Authentication page mounts the selected owner for Sign-in or Account and loads the live assets in this order:
 
 1. `mpr-ui.css`
 2. Google Identity Services when Google is enabled
@@ -110,7 +107,7 @@ Auth-bearing pages load assets in this order:
 4. `mpr-ui-config.js`
 5. the `data-mpr-ui-bundle-src` marker
 
-They declare `<mpr-header data-config-url="./config-ui.yaml">` or `<mpr-login-button data-config-url="./config-ui.yaml">`. The loader validates the selected environment, applies one `auth-config` provider map to related components, and then loads the bundle.
+The owner is `<mpr-header data-config-url="./config-ui.yaml">` or `<mpr-login-button data-config-url="./config-ui.yaml">`. The loader validates the selected environment, applies one `auth-config` provider map to related components, and then loads the bundle. The provider preview loads the bundle directly.
 
 The browser does not load a direct TAuth client and does not issue app-owned password requests.
 
@@ -180,10 +177,11 @@ The static preview and provider chooser show Apple presentation and intent. Live
 - A working session cookie and `sessionPath` restore after return.
 
 Apple does not accept `localhost` as a web callback. The hosted TAuth callback returns the browser to an allowed demo origin. Keep all real Apple credentials in the canonical private deployment input.
+The demo uses `current-url` to return to the selected authentication view and placement. If Apple sign-in interrupts password-link verification, follow the original verification link again after sign-in.
 
 ## Email and account demonstration
 
-`tauth-demo.html` shows all five `<mpr-password-auth>` modes:
+The Sign-in view demonstrates five `<mpr-password-auth>` modes:
 
 - `login`
 - `signup`
@@ -200,7 +198,9 @@ It also shows all six `<mpr-account-panel>` actions:
 - `unlink`
 - `disable`
 
-Every form uses `auth-target="#demo-header"`. The page contains no duplicate auth controller and no app-owned credential request. TAuth keeps challenge values out of response bodies. Pingwin sends links whose fragments are read and cleared by the matching form. Public events and diagnostics remain token-free.
+Every form uses `auth-target="#demo-auth-owner"`. The selected header or standalone owner handles credential requests. Pingwin delivery links lead to the matching form, which reads and clears the challenge fragment. Public events and diagnostics remain token-free.
+
+The unlink form requires the host application to supply canonical linked sign-in methods. The demo session provides profile details. See the [account panel reference](custom-elements.md#mpr-account-panel) for the identity format.
 
 The header and standalone auth owner also show sign-in and account-creation tabs in the owned email panel. The tabs use the configured password endpoints on the same controller.
 
@@ -210,25 +210,24 @@ proof to the account link endpoint. The panel does not use One Tap.
 
 ## Verification checklist
 
-1. Open `/index.html` and confirm Google, Apple, and email actions are visible in the static environment.
-2. Open `/demo/components.html` and exercise both dropdown placements plus static, expanded, and collapsed sections.
-3. Open `/demo/auth-provider-chooser.html`, choose each provider, and confirm the event output contains no email or password values.
-4. Start `make up` and confirm `/config-ui.yaml` loads before `mpr-ui.js` on an auth-bearing page.
-5. Confirm the page loads no direct TAuth browser client.
+1. Open `/` and follow **Try the workspace**. Select a playlist, filter or select its videos, and inspect the details.
+2. Open `/demo/components.html` and exercise both dropdown placements, all three section modes, and the theme control variants.
+3. Open `/demo/tauth-demo.html`, choose each provider, and confirm the event output contains provider and email-mode intents only.
+4. Start the full stack with `make up`. Visit Sign-in and verify the config loads before `mpr-ui.js` for each owner placement.
+5. Confirm each live view has one configured owner that handles auth requests.
 6. Complete Google or password sign-in and confirm `mpr-ui:auth:authenticated` updates the user menu and diagnostics.
 7. Complete password verification and reset from the links delivered through Pingwin.
 8. Sign in, exercise account actions, and confirm they use the same profile state.
 9. Log out and confirm `/auth/logout` clears the shell state.
-10. Verify real Apple authentication from both demo origins after the hosted TAuth tenant exists.
+10. Complete Apple sign-in on a demo origin whose TAuth tenant enables Apple.
 
 ## Demo acceptance commands
 
 After successful startup, run `make test-demo` for live demo acceptance.
 Set `MPR_UI_DEMO_BASE_URL` to select another demo URL.
 The default URL is `http://localhost:4443/`.
-The browser tests require Google, Apple, and email controls on all four authentication pages.
-They also verify local assets, navigation, and password authentication.
-The default `make ci` suite excludes the optional live demo tests.
+The browser tests verify demo navigation, both sign-in placements, and password authentication on the local stack.
+The default `make ci` suite verifies the static suite and Pages artifact with controlled provider responses. The optional live check exercises the configured TAuth stack.
 
 Run `make test-pages` to validate the static Pages artifact.
 This check requires Docker and an installed Playwright browser.

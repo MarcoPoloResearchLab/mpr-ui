@@ -974,7 +974,7 @@ The common pattern is:
 - each video rendered as `<mpr-entity-card>`
 - selected video ids tracked by `MPRUI.createSelectionState()`
 
-A runnable companion lives in `demo/entity-workspace.html`. It is intentionally Docker-gated: start `make up`, open `http://localhost:4443/`, and use the shared header to open `Entity workspace`.
+Try the [workspace demo](https://ui.mprlab.com/demo/entity-workspace.html) or run `npm run demo:serve` and visit `/demo/entity-workspace.html` locally. The demo loads sample playlists and videos from JSON. Choose a playlist to update the video list, then use a Details button to inspect a playlist or video.
 
 ### Markup skeleton
 
