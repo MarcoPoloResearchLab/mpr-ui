@@ -1501,6 +1501,140 @@ test('B059: mpr-header renders a nonce-bound Google Identity button', async () =
   );
 });
 
+test('Google nonce issuance uses three increasing delays for HTTP 503', async (testContext) => {
+  const scenarios = [
+    { name: 'HTTP recovery', statuses: [503, 503, 503, 200], durations: [312, 625, 1250] },
+    { name: 'request hook recovery', hook: true, statuses: [503, 503, 503, 200], durations: [312, 625, 1250] },
+    { name: 'HTTP exhaustion', statuses: [503, 503, 503, 503], durations: [312, 625, 1250] },
+    { name: 'authorization rejection', statuses: [401], durations: [] },
+    { name: 'capacity rejection', statuses: [429], durations: [] },
+    { name: 'generic server error', statuses: [500], durations: [] },
+    { name: 'standalone client terminal error', hook: true, statuses: [null], durations: [] },
+  ];
+  for (const scenario of scenarios) {
+    await testContext.test(scenario.name, async (subtest) => {
+      resetEnvironment();
+      const delays = [];
+      const originalSetTimeout = global.setTimeout;
+      subtest.mock.method(Math, 'random', () => 0.5);
+      subtest.mock.method(global, 'setTimeout', (callback, delay) => {
+        delays.push(delay);
+        return originalSetTimeout(callback, 0);
+      });
+      global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
+      let attemptCount = 0;
+      const requestNonce = async () => {
+        assert.ok(attemptCount < scenario.statuses.length, 'nonce retry limit exceeded');
+        const status = scenario.statuses[attemptCount++];
+        if (!scenario.hook) {
+          return {
+            ok: status === 200,
+            status,
+            json: async () => ({ nonce: 'retry-test-nonce' }),
+          };
+        }
+        if (status === 200) {
+          return 'retry-test-nonce';
+        }
+        if (status === null) {
+          throw new Error('tauth.nonce_failed');
+        }
+        throw Object.assign(new Error('nonce request failed'), { status });
+      };
+      if (scenario.hook) {
+        global.requestNonce = requestNonce;
+      } else {
+        global.fetch = requestNonce;
+      }
+      const host = createStubNode({ supportsEvents: true, attributes: true });
+      const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
+      subtest.after(() => controller.destroy());
+      if (scenario.statuses.at(-1) === 200) {
+        assert.deepEqual(await Promise.all([
+          controller.prepareGoogleNonce(),
+          controller.prepareGoogleNonce(),
+        ]), ['retry-test-nonce', 'retry-test-nonce']);
+      } else {
+        await assert.rejects(controller.prepareGoogleNonce(), /nonce issuance failed|tauth\.nonce_failed/);
+      }
+      assert.equal(attemptCount, scenario.statuses.length);
+      assert.deepEqual(delays, scenario.durations);
+    });
+  }
+});
+
+for (const lifecycleChange of ['reconfiguration', 'destruction']) {
+  test(`Google nonce retries cancel on ${lifecycleChange}`, async (testContext) => {
+    resetEnvironment();
+    global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
+    const originalSetTimeout = global.setTimeout;
+    let scheduledRetry;
+    const retryTimer = Symbol('nonce retry timer');
+    testContext.mock.method(global, 'setTimeout', (callback, delay) => {
+      if (delay > 0) {
+        scheduledRetry = callback;
+        return retryTimer;
+      }
+      return originalSetTimeout(callback, delay);
+    });
+    const clearTimeout = testContext.mock.method(global, 'clearTimeout', (timer) => {
+      assert.equal(timer, retryTimer);
+      scheduledRetry = null;
+    });
+    const requests = [];
+    let resolveReplacement;
+    global.fetch = async (url) => {
+      requests.push(new URL(url).pathname);
+      if (requests.length === 1) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return new Promise((resolve) => { resolveReplacement = resolve; });
+    };
+    const host = createStubNode({ supportsEvents: true, attributes: true });
+    const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
+    testContext.after(() => controller.destroy());
+    const canceledRequest = controller.prepareGoogleNonce().catch((error) => error);
+    await flushAsync();
+    assert.equal(typeof scheduledRetry, 'function');
+    let replacementRequest;
+    if (lifecycleChange === 'reconfiguration') {
+      controller.updateOptions(createGoogleAuthConfig({ googleNoncePath: '/auth/replacement-nonce' }));
+      replacementRequest = controller.prepareGoogleNonce();
+    } else {
+      controller.destroy();
+    }
+    assert.match((await canceledRequest).message, /stale_google_identity/);
+    assert.equal(clearTimeout.mock.callCount(), 1);
+    assert.equal(scheduledRetry, null);
+    if (replacementRequest) {
+      const concurrentRequest = controller.prepareGoogleNonce();
+      resolveReplacement({ ok: true, json: async () => ({ nonce: 'replacement-nonce' }) });
+      assert.deepEqual(await Promise.all([replacementRequest, concurrentRequest]), ['replacement-nonce', 'replacement-nonce']);
+      assert.deepEqual(requests, ['/auth/nonce', '/auth/replacement-nonce']);
+    } else {
+      assert.deepEqual(requests, ['/auth/nonce']);
+    }
+  });
+}
+
+test('Google nonce request hook receives lifecycle cancellation', async () => {
+  resetEnvironment();
+  let receivedSignal;
+  global.requestNonce = (signal) => {
+    receivedSignal = signal;
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  };
+  const host = createStubNode({ supportsEvents: true, attributes: true });
+  const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
+  const canceledRequest = controller.prepareGoogleNonce().catch((error) => error);
+  await flushAsync();
+  controller.destroy();
+  assert.equal(receivedSignal?.aborted, true);
+  assert.match((await canceledRequest).message, /stale_google_identity/);
+});
+
 test('B059: mpr-header cancels Google button work when it disconnects', async () => {
   resetEnvironment();
   const callOrder = [];
@@ -1544,7 +1678,7 @@ test('B059: mpr-header cancels Google button work when it disconnects', async ()
       },
     );
     assert.deepEqual(callOrder, [], 'disconnected header does not initialize or render GIS');
-    assert.equal(nonceRequestCalls, 1, 'header starts one nonce request for its GIS button');
+    assert.equal(nonceRequestCalls, 0, 'disconnected header does not request a nonce');
     assert.equal(headerErrorEvents.length, 0, 'disconnect emits no hidden header errors');
   } finally {
     delete global.requestNonce;

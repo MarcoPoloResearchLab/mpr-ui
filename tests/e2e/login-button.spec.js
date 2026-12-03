@@ -229,6 +229,8 @@ test.describe('Standalone login button presentation', () => {
       window.__loginButtonNonceFailure = false;
     });
     await page.clock.fastForward(30 * 1000);
+    expect(await page.evaluate(() => window.__loginButtonRequestPaths)).toHaveLength(2);
+    await loginButton.evaluate((element) => element.setAttribute('button-theme', 'filled_blue'));
     await expect.poll(() => page.evaluate(() => window.__loginButtonRequestPaths)).toEqual([
       '/auth/nonce',
       '/auth/nonce',
@@ -241,6 +243,23 @@ test.describe('Standalone login button presentation', () => {
     await loginButton.evaluate((element) => element.remove());
     await page.clock.fastForward(4 * 60 * 1000);
     await expect.poll(() => page.evaluate(() => window.__loginButtonRequestPaths)).toHaveLength(3);
+  });
+
+  test('Google button becomes ready after three retryable nonce failures', async ({ page }) => {
+    await page.clock.install();
+    await visitLoginButtonFixture(page);
+    const loginButton = page.locator('mpr-login-button#fixture-login-button');
+    const googleControl = loginButton.locator('[data-mpr-auth-action="google"]');
+    await expect(googleControl).toHaveAttribute('data-mpr-google-ready', 'true');
+    await loginButton.evaluate((element) => {
+      window.__loginButtonNonceBusyResponses = 3;
+      element.setAttribute('button-theme', 'filled_blue');
+    });
+    await expect(googleControl).toHaveAttribute('aria-busy', 'true');
+    await page.clock.runFor(3000);
+    await expect(googleControl).toHaveAttribute('data-mpr-google-ready', 'true');
+    await expect(loginButton.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+    expect(await page.evaluate(() => window.__loginButtonRequestPaths)).toEqual(Array(5).fill('/auth/nonce'));
   });
 
   test('B059: icon-only login controls preserve their square footprint', async ({ page }) => {

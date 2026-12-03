@@ -57,6 +57,7 @@
         globalObject.__loginButtonGoogleInitializeCalls = [];
         globalObject.__loginButtonRenderCalls = [];
         globalObject.__loginButtonNonceFailure = false;
+        globalObject.__loginButtonNonceBusyResponses = 0;
         globalObject.__loginButtonHoldNonce = false;
         globalObject.__resolveLoginButtonNonce = null;
         globalObject.localStorage.clear();
@@ -103,6 +104,13 @@
         };
 
         function createNonceResponse() {
+          if (globalObject.__loginButtonNonceBusyResponses > 0) {
+            globalObject.__loginButtonNonceBusyResponses -= 1;
+            return new Response(JSON.stringify({ error: 'nonce_temporarily_unavailable' }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
           if (globalObject.__loginButtonNonceFailure) {
             return {
               ok: false,

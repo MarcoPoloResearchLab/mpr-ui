@@ -342,7 +342,10 @@
   });
   var GOOGLE_SIGNIN_TEST_ID = "google-signin";
   var GOOGLE_NONCE_REFRESH_INTERVAL_MS = 4 * 60 * 1000;
-  var GOOGLE_NONCE_RETRY_INTERVAL_MS = 30 * 1000;
+  var GOOGLE_NONCE_RETRYABLE_STATUS = 503;
+  var GOOGLE_NONCE_RETRY_DELAYS_MS = Object.freeze([250, 500, 1000]);
+  var GOOGLE_NONCE_RETRY_JITTER = 0.5;
+  var STALE_GOOGLE_IDENTITY_ERROR = "mpr-ui.auth.stale_google_identity";
   var GOOGLE_SIGNIN_TEXT_OPTION = Object.freeze({
     SIGN_IN_WITH: "signin_with",
     SIGN_UP_WITH: "signup_with",
@@ -3134,7 +3137,6 @@
           ) {
             displayOptions.handleError(AUTH_PROVIDER_IDS.GOOGLE, error);
           }
-          scheduleRender(GOOGLE_NONCE_RETRY_INTERVAL_MS);
         },
       );
     }
@@ -5399,7 +5401,8 @@
     var pendingProfile = null;
     var hasEmittedUnauthenticated = false;
     var lastAuthenticatedSignature = null;
-    var nonceRequestPromise = null;
+    /** @type {{ controller: AbortController, promise: Promise<string> } | null} */
+    var nonceRequest = null;
     var appleSignInAttemptPromise = null;
     var appleSignInHintOptions = null;
     var authSignalVersion = 0;
@@ -5415,6 +5418,11 @@
 
     function invalidateAuthLifecycle() {
       lifecycleVersion += 1;
+      if (nonceRequest) {
+        var controller = nonceRequest.controller;
+        nonceRequest = null;
+        controller.abort(new Error(STALE_GOOGLE_IDENTITY_ERROR));
+      }
     }
 
     function requireCurrentAuthRecoveryLifecycle(candidateVersion) {
@@ -5532,7 +5540,8 @@
       sessionSyncDocumentTarget = null;
     }
 
-    function requestNonceTokenWithFetch() {
+    /** @param {AbortSignal} signal */
+    function requestNonceTokenWithFetch(signal) {
       var googleProvider = options.providers.google;
       if (!googleProvider.enabled) {
         return Promise.reject(
@@ -5546,6 +5555,7 @@
         .fetch(joinUrl(options.tauthUrl, googleProvider.noncePath), {
           method: "POST",
           credentials: "include",
+          signal: signal,
           headers: withTenantHeader({
             "Content-Type": "application/json",
             "X-Requested-With": "XMLHttpRequest",
@@ -5573,27 +5583,77 @@
         });
     }
 
-    function requestNonceToken() {
+    /** @param {AbortSignal} signal */
+    async function requestNonceOnce(signal) {
       configureTenantId();
-      if (nonceRequestPromise) {
-        return nonceRequestPromise;
-      }
-      nonceRequestPromise = Promise.resolve()
-        .then(function () {
-          if (typeof global.requestNonce === "function") {
-            return Promise.resolve(global.requestNonce()).catch(function (error) {
-              if (shouldFallbackToFetch(error)) {
-                return requestNonceTokenWithFetch();
-              }
-              throw error;
-            });
+      if (typeof global.requestNonce === "function") {
+        try {
+          return await global.requestNonce(signal);
+        } catch (error) {
+          if (!shouldFallbackToFetch(error)) {
+            throw error;
           }
-          return requestNonceTokenWithFetch();
+        }
+      }
+      return requestNonceTokenWithFetch(signal);
+    }
+
+    /**
+     * @param {number} baseDelay
+     * @param {AbortSignal} signal
+     */
+    function waitForNonceRetry(baseDelay, signal) {
+      var delay = baseDelay + Math.floor(baseDelay * GOOGLE_NONCE_RETRY_JITTER * Math.random());
+      return new Promise(function scheduleNonceRetry(resolve, reject) {
+        var timer = global.setTimeout(function finishNonceRetryDelay() {
+          signal.removeEventListener("abort", cancelPendingNonceRetry);
+          resolve();
+        }, delay);
+        function cancelPendingNonceRetry() {
+          global.clearTimeout(timer);
+          reject(signal.reason);
+        }
+        signal.addEventListener("abort", cancelPendingNonceRetry, { once: true });
+      });
+    }
+
+    function requestNonceToken() {
+      if (isDestroyed) {
+        return Promise.reject(new Error(STALE_GOOGLE_IDENTITY_ERROR));
+      }
+      if (nonceRequest) {
+        return nonceRequest.promise;
+      }
+      var requestController = new global.AbortController();
+      var signal = requestController.signal;
+      var pendingRequest = Promise.resolve()
+        .then(async function fetchNonceWithBackoff() {
+          for (var attempt = 0; ; attempt += 1) {
+            if (signal.aborted) {
+              throw signal.reason;
+            }
+            try {
+              return await requestNonceOnce(signal);
+            } catch (error) {
+              if (signal.aborted) {
+                throw signal.reason;
+              }
+              var baseDelay = GOOGLE_NONCE_RETRY_DELAYS_MS[attempt];
+              if (!error || error.status !== GOOGLE_NONCE_RETRYABLE_STATUS ||
+                  baseDelay === undefined) {
+                throw error;
+              }
+              await waitForNonceRetry(baseDelay, signal);
+            }
+          }
         })
-        .finally(function () {
-          nonceRequestPromise = null;
+        .finally(function clearNonceRequest() {
+          if (nonceRequest && nonceRequest.promise === pendingRequest) {
+            nonceRequest = null;
+          }
         });
-      return nonceRequestPromise;
+      nonceRequest = { controller: requestController, promise: pendingRequest };
+      return pendingRequest;
     }
 
     function configureGoogleIdentityClient(nonceToken, credentialHandler) {
@@ -5634,7 +5694,7 @@
             throw initializeError;
           }
           if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
-            throw new Error("mpr-ui.auth.stale_google_identity");
+            throw new Error(STALE_GOOGLE_IDENTITY_ERROR);
           }
           return null;
         });
@@ -5645,7 +5705,7 @@
       return requestNonceToken()
         .then(function configureNonceBoundGoogleClient(nonceToken) {
           if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
-            throw new Error("mpr-ui.auth.stale_google_identity");
+            throw new Error(STALE_GOOGLE_IDENTITY_ERROR);
           }
           return configureGoogleIdentityClient(nonceToken, credentialHandler).then(function () {
             return nonceToken;
@@ -6631,7 +6691,6 @@
       options = nextOptions;
       state.options = options;
       pendingProfile = null;
-      nonceRequestPromise = null;
       appleSignInAttemptPromise = null;
       hasCompletedInitialBootstrap = false;
       markUnauthenticated({ emit: false });
@@ -6647,7 +6706,6 @@
         appleSignInHintOptions = null;
       }
       pendingProfile = null;
-      nonceRequestPromise = null;
       appleSignInAttemptPromise = null;
       detachSessionSyncListeners();
       setAttributeOrRemove(rootElement, "data-mpr-auth-status", null);
