@@ -16939,16 +16939,13 @@
     }
   }
 
-  function resolvePasswordResetSetup(hostElement, controller) {
-    var parameterName = hostElement.getAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE);
-    validateChallengeFragmentParameter(parameterName);
+  function resolvePasswordResetSetup(hostElement, controller, parameterName, challengeToken) {
     var context = JSON.stringify([
       hostElement.getAttribute(AUTH_COMPONENT_TARGET_ATTRIBUTE),
       hostElement.getAttribute(AUTH_CONFIG_ATTRIBUTE),
       parameterName,
     ]);
     var previousSetup = passwordResetSetups.get(hostElement);
-    var challengeToken = takeChallengeTokenFragment(hostElement, parameterName);
     if (challengeToken === null && previousSetup?.context === context && previousSetup.controller === controller) {
       return previousSetup;
     }
@@ -17202,7 +17199,10 @@
           clearNodeContents(this);
           var mode = this.getAttribute(PASSWORD_AUTH_MODE_ATTRIBUTE);
           var completingInvitation = mode === INVITATION_COMPLETE_MODE;
-          var completingLinkedReset = mode === PASSWORD_RESET_COMPLETE_MODE && this.hasAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE);
+          var resetFragmentParameter = mode === PASSWORD_RESET_COMPLETE_MODE
+            ? this.getAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE)
+            : null;
+          var completingLinkedReset = resetFragmentParameter !== null;
           if (!completingInvitation) {
             clearInvitationSetup(this);
           }
@@ -17221,8 +17221,13 @@
             return;
           }
           var authContext;
+          var resetLinkToken = null;
           try {
             authContext = requireAuthComponentOptions(this, "password");
+            if (completingLinkedReset) {
+              validateChallengeFragmentParameter(resetFragmentParameter);
+              resetLinkToken = takeChallengeTokenFragment(this, resetFragmentParameter);
+            }
             if ((mode === PASSWORD_RESET_START_MODE || mode === PASSWORD_RESET_COMPLETE_MODE) && authContext.options.password.resetEnabled === false) {
               throw createAuthComponentError(PASSWORD_RESET_DISABLED_ERROR_CODE, PASSWORD_RESET_DISABLED_MESSAGE);
             }
@@ -17253,7 +17258,10 @@
             if (completingInvitation) {
               invitationSetup = resolveInvitationSetup(this, authContext.controller);
             } else if (completingLinkedReset) {
-              passwordResetSetup = resolvePasswordResetSetup(this, authContext.controller);
+              passwordResetSetup = resolvePasswordResetSetup(
+                this, authContext.controller, resetFragmentParameter, resetLinkToken,
+              );
+              resetLinkToken = null;
             } else {
               applyChallengeTokenFragment(this, formElements.inputs, authContext.locale);
             }
