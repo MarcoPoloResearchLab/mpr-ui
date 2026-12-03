@@ -6687,7 +6687,7 @@ test('password action boundaries reject empty or nonstring passwords and retain 
 test('password policy violations preserve their typed code and user-facing service message only', async () => {
   const fallback = "This password does not meet the application's requirements. Choose a different password.";
   for (const scenario of [
-    { code: 'password_policy_violation', message: 'Use a tenant-approved password.', expected: 'Use a tenant-approved password.' },
+    { code: 'password_policy_violation', message: 'Use a tenant-approved password.', expected: 'Use a tenant-approved password.', hasServiceMessage: true },
     { code: 'password_policy_violation', expected: fallback },
     { code: 'password_policy_violation', message: ' \t ', expected: fallback },
     { code: 'password_policy_violation', message: 42, expected: fallback },
@@ -6701,7 +6701,14 @@ test('password policy violations preserve their typed code and user-facing servi
       return { ok: false, status: 422, json: async () => ({ error: scenario.code, message: scenario.message, details: { minimum_length: 12, require_character_mix: true } }) };
     };
     const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
-    await assert.rejects(controller.performPasswordAction('invitation-complete', { token: 'policy-invitation-token', password: ' ' }), { code: scenario.code, status: 422, message: scenario.expected });
+    await assert.rejects(controller.performPasswordAction('invitation-complete', { token: 'policy-invitation-token', password: ' ' }), error => {
+      assert.equal(error.code, scenario.code);
+      assert.equal(error.status, 422);
+      assert.equal(error.message, scenario.expected);
+      assert.equal(error.hasPasswordPolicyMessage, scenario.hasServiceMessage);
+      assert.deepEqual(Object.keys(error).sort(), ['code', 'status']);
+      return true;
+    });
     controller.destroy();
   }
 });
