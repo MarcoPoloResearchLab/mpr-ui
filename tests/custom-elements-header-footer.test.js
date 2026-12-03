@@ -1501,6 +1501,140 @@ test('B059: mpr-header renders a nonce-bound Google Identity button', async () =
   );
 });
 
+test('Google nonce issuance uses three increasing delays for HTTP 503', async (testContext) => {
+  const scenarios = [
+    { name: 'HTTP recovery', statuses: [503, 503, 503, 200], durations: [312, 625, 1250] },
+    { name: 'request hook recovery', hook: true, statuses: [503, 503, 503, 200], durations: [312, 625, 1250] },
+    { name: 'HTTP exhaustion', statuses: [503, 503, 503, 503], durations: [312, 625, 1250] },
+    { name: 'authorization rejection', statuses: [401], durations: [] },
+    { name: 'capacity rejection', statuses: [429], durations: [] },
+    { name: 'generic server error', statuses: [500], durations: [] },
+    { name: 'standalone client terminal error', hook: true, statuses: [null], durations: [] },
+  ];
+  for (const scenario of scenarios) {
+    await testContext.test(scenario.name, async (subtest) => {
+      resetEnvironment();
+      const delays = [];
+      const originalSetTimeout = global.setTimeout;
+      subtest.mock.method(Math, 'random', () => 0.5);
+      subtest.mock.method(global, 'setTimeout', (callback, delay) => {
+        delays.push(delay);
+        return originalSetTimeout(callback, 0);
+      });
+      global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
+      let attemptCount = 0;
+      const requestNonce = async () => {
+        assert.ok(attemptCount < scenario.statuses.length, 'nonce retry limit exceeded');
+        const status = scenario.statuses[attemptCount++];
+        if (!scenario.hook) {
+          return {
+            ok: status === 200,
+            status,
+            json: async () => ({ nonce: 'retry-test-nonce' }),
+          };
+        }
+        if (status === 200) {
+          return 'retry-test-nonce';
+        }
+        if (status === null) {
+          throw new Error('tauth.nonce_failed');
+        }
+        throw Object.assign(new Error('nonce request failed'), { status });
+      };
+      if (scenario.hook) {
+        global.requestNonce = requestNonce;
+      } else {
+        global.fetch = requestNonce;
+      }
+      const host = createStubNode({ supportsEvents: true, attributes: true });
+      const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
+      subtest.after(() => controller.destroy());
+      if (scenario.statuses.at(-1) === 200) {
+        assert.deepEqual(await Promise.all([
+          controller.prepareGoogleNonce(),
+          controller.prepareGoogleNonce(),
+        ]), ['retry-test-nonce', 'retry-test-nonce']);
+      } else {
+        await assert.rejects(controller.prepareGoogleNonce(), /nonce issuance failed|tauth\.nonce_failed/);
+      }
+      assert.equal(attemptCount, scenario.statuses.length);
+      assert.deepEqual(delays, scenario.durations);
+    });
+  }
+});
+
+for (const lifecycleChange of ['reconfiguration', 'destruction']) {
+  test(`Google nonce retries cancel on ${lifecycleChange}`, async (testContext) => {
+    resetEnvironment();
+    global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
+    const originalSetTimeout = global.setTimeout;
+    let scheduledRetry;
+    const retryTimer = Symbol('nonce retry timer');
+    testContext.mock.method(global, 'setTimeout', (callback, delay) => {
+      if (delay > 0) {
+        scheduledRetry = callback;
+        return retryTimer;
+      }
+      return originalSetTimeout(callback, delay);
+    });
+    const clearTimeout = testContext.mock.method(global, 'clearTimeout', (timer) => {
+      assert.equal(timer, retryTimer);
+      scheduledRetry = null;
+    });
+    const requests = [];
+    let resolveReplacement;
+    global.fetch = async (url) => {
+      requests.push(new URL(url).pathname);
+      if (requests.length === 1) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return new Promise((resolve) => { resolveReplacement = resolve; });
+    };
+    const host = createStubNode({ supportsEvents: true, attributes: true });
+    const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
+    testContext.after(() => controller.destroy());
+    const canceledRequest = controller.prepareGoogleNonce().catch((error) => error);
+    await flushAsync();
+    assert.equal(typeof scheduledRetry, 'function');
+    let replacementRequest;
+    if (lifecycleChange === 'reconfiguration') {
+      controller.updateOptions(createGoogleAuthConfig({ googleNoncePath: '/auth/replacement-nonce' }));
+      replacementRequest = controller.prepareGoogleNonce();
+    } else {
+      controller.destroy();
+    }
+    assert.match((await canceledRequest).message, /stale_google_identity/);
+    assert.equal(clearTimeout.mock.callCount(), 1);
+    assert.equal(scheduledRetry, null);
+    if (replacementRequest) {
+      const concurrentRequest = controller.prepareGoogleNonce();
+      resolveReplacement({ ok: true, json: async () => ({ nonce: 'replacement-nonce' }) });
+      assert.deepEqual(await Promise.all([replacementRequest, concurrentRequest]), ['replacement-nonce', 'replacement-nonce']);
+      assert.deepEqual(requests, ['/auth/nonce', '/auth/replacement-nonce']);
+    } else {
+      assert.deepEqual(requests, ['/auth/nonce']);
+    }
+  });
+}
+
+test('Google nonce request hook receives lifecycle cancellation', async () => {
+  resetEnvironment();
+  let receivedSignal;
+  global.requestNonce = (signal) => {
+    receivedSignal = signal;
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  };
+  const host = createStubNode({ supportsEvents: true, attributes: true });
+  const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
+  const canceledRequest = controller.prepareGoogleNonce().catch((error) => error);
+  await flushAsync();
+  controller.destroy();
+  assert.equal(receivedSignal?.aborted, true);
+  assert.match((await canceledRequest).message, /stale_google_identity/);
+});
+
 test('B059: mpr-header cancels Google button work when it disconnects', async () => {
   resetEnvironment();
   const callOrder = [];
@@ -1544,7 +1678,7 @@ test('B059: mpr-header cancels Google button work when it disconnects', async ()
       },
     );
     assert.deepEqual(callOrder, [], 'disconnected header does not initialize or render GIS');
-    assert.equal(nonceRequestCalls, 1, 'header starts one nonce request for its GIS button');
+    assert.equal(nonceRequestCalls, 0, 'disconnected header does not request a nonce');
     assert.equal(headerErrorEvents.length, 0, 'disconnect emits no hidden header errors');
   } finally {
     delete global.requestNonce;
@@ -6576,6 +6710,27 @@ test('invitation config rejects invalid explicit paths at the runtime boundary',
   }
 });
 
+test('password recovery capability rejects non-booleans and disables shared reset actions', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  for (const resetEnabled of [null, 'true', 0]) {
+    const config = createPasswordAccountAuthConfig();
+    config.password.resetEnabled = resetEnabled;
+    assert.throws(() => library.createAuthOptions(config), /auth\.password\.resetEnabled/);
+  }
+  const config = createPasswordAccountAuthConfig();
+  config.password.resetEnabled = false;
+  assert.equal(library.createAuthOptions(config).password.resetEnabled, false);
+  const requests = [];
+  global.fetch = async function unexpectedRequest(url) { requests.push(url); throw new Error('unexpected reset'); };
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  for (const action of ['reset-start', 'reset-complete']) {
+    await assert.rejects(controller.performPasswordAction(action, { email: 'reader@example.test', token: 'reset-secret', password: 'new secret' }), { code: 'mpr-ui.auth.password_reset_disabled' });
+  }
+  assert.deepEqual(requests, []);
+  controller.destroy();
+});
+
 
 test('invitation completion requires both token and password before contacting TAuth', async () => {
   resetEnvironment();
@@ -6593,4 +6748,101 @@ test('invitation completion requires both token and password before contacting T
   }
   assert.deepEqual(requests, []);
   controller.destroy();
+});
+
+test('password action boundaries preserve every nonempty password exactly across account flows', async () => {
+  const passwordCases = [' ', '\t', '\u00a0\u2003', 'x', ' e\u0301🔐é '];
+  const actionCases = [
+    { method: 'performPasswordAction', action: 'login', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performPasswordAction', action: 'signup', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performPasswordAction', action: 'reset-complete', fields: [['password', 'password']], request: { token: 'exact-reset-token' } },
+    { method: 'performPasswordAction', action: 'invitation-complete', fields: [['password', 'password']], request: { token: 'exact-invitation-token' } },
+    { method: 'performAccountAction', action: 'password-link-start', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performAccountAction', action: 'password-change', fields: [['currentPassword', 'current_password'], ['newPassword', 'new_password']], request: {} },
+  ];
+  for (const scenario of actionCases) {
+    for (const password of passwordCases) {
+      resetEnvironment();
+      const library = loadLibrary();
+      const config = createPasswordAccountAuthConfig();
+      config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+      const requests = [];
+      global.fetch = async function captureExactPassword(_url, options) {
+        requests.push(JSON.parse(options.body));
+        return { ok: true, status: 200, json: async () => ({ user_id: 'exact-account', user_email: 'exact@example.test' }) };
+      };
+      const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+      controller.setAuthenticatedForTesting({ user_id: 'exact-account', user_email: 'exact@example.test' });
+      const request = { ...scenario.request };
+      for (const [key] of scenario.fields) request[key] = password;
+      await controller[scenario.method](scenario.action, request);
+      assert.equal(requests.length, 1, `${scenario.action}: one request`);
+      for (const [, wireKey] of scenario.fields) {
+        assert.equal(requests[0][wireKey], password, `${scenario.action}: ${wireKey} remains exact`);
+      }
+      controller.destroy();
+    }
+  }
+});
+
+test('password action boundaries reject empty or nonstring passwords and retain token and email validation', async () => {
+  const actionCases = [
+    { method: 'performPasswordAction', action: 'login', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'signup', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'reset-complete', request: { token: 'reset-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'invitation-complete', request: { token: 'invitation-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performAccountAction', action: 'password-link-start', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performAccountAction', action: 'password-change', request: { newPassword: 'new-value' }, field: 'currentPassword', code: 'mpr-ui.auth.current_password_required' },
+    { method: 'performAccountAction', action: 'password-change', request: { currentPassword: 'current-value' }, field: 'newPassword', code: 'mpr-ui.auth.new_password_required' },
+  ];
+  resetEnvironment();
+  const library = loadLibrary();
+  const config = createPasswordAccountAuthConfig();
+  config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+  const requests = [];
+  global.fetch = async function unexpectedRequest(url) { requests.push(url); throw new Error('Unexpected password request'); };
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  controller.setAuthenticatedForTesting({ user_id: 'exact-account', user_email: 'exact@example.test' });
+  for (const scenario of actionCases) {
+    for (const value of ['', null, undefined, 0]) {
+      await assert.rejects(controller[scenario.method](scenario.action, { ...scenario.request, [scenario.field]: value }), { code: scenario.code });
+    }
+  }
+  for (const scenario of [
+    { action: 'login', request: { email: ' \t ', password: 'x' }, code: 'mpr-ui.auth.email_required' },
+    { action: 'invitation-complete', request: { token: ' \t ', password: 'x' }, code: 'mpr-ui.auth.challenge_required' },
+  ]) {
+    await assert.rejects(controller.performPasswordAction(scenario.action, scenario.request), { code: scenario.code });
+  }
+  assert.deepEqual(requests, []);
+  controller.destroy();
+});
+
+test('password policy violations preserve their typed code and user-facing service message only', async () => {
+  const fallback = "This password does not meet the application's requirements. Choose a different password.";
+  for (const scenario of [
+    { code: 'password_policy_violation', message: 'Use a tenant-approved password.', expected: 'Use a tenant-approved password.', hasServiceMessage: true },
+    { code: 'password_policy_violation', expected: fallback },
+    { code: 'password_policy_violation', message: ' \t ', expected: fallback },
+    { code: 'password_policy_violation', message: 42, expected: fallback },
+    { code: 'unrelated_error', message: 'Unrelated service message', expected: 'TAuth action failed' },
+  ]) {
+    resetEnvironment();
+    const library = loadLibrary();
+    const config = createPasswordAccountAuthConfig();
+    config.password.invitationCompletePath = '/auth/password/invitation-acceptances';
+    global.fetch = async function policyResponse() {
+      return { ok: false, status: 422, json: async () => ({ error: scenario.code, message: scenario.message, details: { minimum_length: 12, require_character_mix: true } }) };
+    };
+    const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+    await assert.rejects(controller.performPasswordAction('invitation-complete', { token: 'policy-invitation-token', password: ' ' }), error => {
+      assert.equal(error.code, scenario.code);
+      assert.equal(error.status, 422);
+      assert.equal(error.message, scenario.expected);
+      assert.equal(error.hasPasswordPolicyMessage, scenario.hasServiceMessage);
+      assert.deepEqual(Object.keys(error).sort(), ['code', 'status']);
+      return true;
+    });
+    controller.destroy();
+  }
 });

@@ -123,6 +123,7 @@ Rules:
 - enabled password auth requires `loginPath`, `signupPath`, `verifyEmailPath`, `resetStartPath`, and `resetCompletePath` in `auth.password`.
 - `auth.password.invitationCompletePath` is optional. Configure it when the tenant provides an invitation recipient page. The invitation form requires it; other password flows do not.
 - `auth.password.invitationPreviewPath` enables display of a verified recipient email on the invitation form. The endpoint accepts `{ token }` and returns `{ email }` for a valid invitation.
+- `auth.password.resetEnabled` is an optional boolean. Set it to `false` to hide recovery navigation and reject reset actions. Omission and `true` enable shared recovery behavior.
 - account panels require every path in `auth.account`.
 - a disabled provider contains only `enabled: false`.
 - Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path.
@@ -218,6 +219,8 @@ Apple Developer portal values belong to TAuth and deployment configuration. Brow
 ### Password and account actions
 
 Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `login`, `signup`, `verify-email`, `reset-start`, `reset-complete`, or `invitation-complete`.
+
+For a reset email link, serve the tenant's configured reset page with `mode="reset-complete"` and `token-fragment-parameter="token"`. The form consumes the fragment, keeps its token in private memory, and renders the new password field. After completion, use the normal authenticated lifecycle to open the application. TAuth owns recovery policy and email delivery. Manual-code reset forms omit the fragment attribute and expose their challenge-code field.
 
 ```html
 <mpr-password-auth
@@ -324,6 +327,8 @@ What your template still owns:
 `<mpr-login-button>` renders the complete enabled provider action set. Without `auth-target`, it owns the auth controller. With `auth-target`, it uses the specified owner's controller.
 
 On initialization, it renders accessible provider controls with focus and status feedback. Google uses the official GIS popup button. The controller requests and refreshes the TAuth nonce before it renders that button. The GIS JavaScript callback receives the ID token.
+
+When TAuth returns HTTP 503 for nonce issuance, the controller retries up to three times with increasing delays and jitter. After the last attempt or a different error response, the control shows its sign-in error. A mounted control starts another nonce request after 30 seconds. Disconnecting the control clears scheduled recovery. The controller cancels pending requests and short retry delays when it disconnects or its auth configuration changes.
 
 This flow does not use a Google redirect URI. Apple starts validated top-level TAuth navigation. Password opens one panel with sign-in and account-creation tabs on the same controller.
 

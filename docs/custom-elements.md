@@ -31,7 +31,7 @@ Serve `/config-ui.yaml`. Render `<mpr-header data-config-url="/config-ui.yaml">`
 - `providers.google`: Explicit Google provider object. Enabled Google requires `clientId`, `loginPath`, and `noncePath`.
 - `providers.apple`: Explicit Apple provider object. Enabled Apple requires `startPath`, `returnTo`, and an Apple-approved `label`.
 - `providers.password`: Explicit password provider object. Enabled password auth requires the complete `auth.password` path section.
-- `password`: Explicit login, signup, email verification, reset-start, and reset-complete paths, with optional `invitationCompletePath` for tenant account invitations.
+- `password`: Explicit login, signup, email verification, reset-start, and reset-complete paths, with optional `invitationCompletePath` for tenant account invitations and boolean `resetEnabled` for password recovery.
 - `account`: Explicit password-change, password-link, Google-link, unlink, and disable paths.
 
 All three provider keys are required. A disabled provider contains only `{ "enabled": false }`. `returnTo` accepts `current-url`, `current-origin`, or a same-origin path. The config edge rejects unsafe targets, unknown fields, and incomplete provider settings.
@@ -131,6 +131,7 @@ Required attributes:
 Optional `disabled` prevents input and submission. For `verify-email`, `reset-complete`, and `invitation-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain email values, passwords, or challenge tokens.
 
 Set `hide-password-reset` on a standalone `mode="login"` form when the tenant offers password sign-in without password recovery.
+Set `auth.password.resetEnabled: false` to disable password recovery across the owning controller and its forms. The value must be a boolean. When omitted or `true`, the shared recovery actions remain available.
 
 The form uses border-box width. It stays inside its owning auth surface at narrow browser widths. In an owning auth surface, the email panel provides sign-in and account-creation tabs. The panel opens below the provider controls. It does not change the header size or page position.
 
@@ -143,6 +144,8 @@ The owning panel uses this event to update its tabs.
 A successful reset request shows a neutral email confirmation. It does not authenticate the user.
 A failed reset completion shows “Send a new reset link”. This action opens `reset-start` and clears the challenge token.
 A successful reset completion shows a confirmation and disables the completed form.
+
+For `mode="reset-complete"` with `token-fragment-parameter`, the form removes the link token from the URL after validating its auth context. If recovery is disabled, the form discards the token. If recovery is enabled, the form keeps the token in private memory and renders only the new password field. A missing, empty, or rejected link offers “Send a new reset link”. Attribute updates preserve a pending submission and a successful confirmation in the same auth context. Completion, terminal rejection, navigation, removal, and an auth configuration change clear the private token. A reset form without `token-fragment-parameter` uses an explicit challenge-code field.
 
 TAuth sends signup, reset, and tenant account invitation links through Pingwin. The target page selects the matching form and sets `token-fragment-parameter="token"`. The token remains absent from attributes, events, diagnostics, profiles, navigation requests, and response bodies. Only the immediate verification or completion POST contains it.
 

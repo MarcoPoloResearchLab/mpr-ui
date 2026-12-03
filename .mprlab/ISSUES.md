@@ -680,6 +680,10 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   Final `make ci` passed 212 Node tests, both runs of 300 browser tests, coverage checks, and the Pages artifact check.
   Independent review found no defects. Publication remains pending.
 
+- [x] [B082] (P1) Keep the reset token in the shared form.
+  The shared form removes the token from the link and uses the token in the password reset request.
+  Browser tests verify the reset result, the error display, and removal of the token.
+
 ## Improvements
 
 - [ ] [I008] (P1) Define one runtime theme update contract for shell components.
