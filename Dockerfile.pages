@@ -3,10 +3,10 @@ COPY index.html mpr-ui.js mpr-ui.css mpr-ui-config.js README.md ARCHITECTURE.md 
 COPY product-catalog.mjs product-directory.css /
 COPY data/product-catalog.json /data/
 COPY docs/product-catalog.md docs/product-catalog-verification.json /docs/
-COPY demo/demo.js demo/demo.css demo/demo-user.svg demo/config-ui.yaml /demo/
-COPY demo/components.html demo/standalone.html demo/tauth-demo.html /demo/
-COPY demo/tauth-settings-modal.js demo/status-panel.js /demo/
-COPY demo/auth-provider-chooser.html demo/auth-provider-chooser.js /demo/
+COPY demo/constants.js demo/demo.js demo/demo.css demo/demo-user.svg demo/config-ui.yaml /demo/
+COPY demo/components.html demo/components.js demo/components.css /demo/
+COPY demo/tauth-demo.html demo/tauth-demo.js demo/tauth-demo.css demo/auth-constants.js /demo/
+COPY demo/auth-provider-chooser.js demo/tauth-settings-modal.js demo/status-panel.js /demo/
 COPY demo/entity-workspace.html demo/entity-workspace.js demo/entity-workspace.css demo/entity-workspace.json /demo/
 COPY docs/alpine.js.md docs/custom-elements.md docs/demo-index-auth.md docs/integration-guide.md docs/hosted-auth-readiness.md /docs/
 COPY docs/maintainer-guide.md docs/auth-form-locales.md /docs/
