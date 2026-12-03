@@ -4,15 +4,12 @@
 const DEMO_DATA_URL = './entity-workspace.json';
 
 const DEMO_ERROR_CODES = Object.freeze({
-  fileProtocol: 'entity_workspace.demo.file_protocol',
+  fixtureUnavailable: 'entity_workspace.demo.fixture_unavailable',
   invalidData: 'entity_workspace.demo.invalid_data',
   missingElement: 'entity_workspace.demo.missing_element',
   missingSelectionState: 'entity_workspace.demo.missing_selection_state',
-  dockerRequired: 'entity_workspace.demo.docker_required',
 });
 
-const DOCKER_START_COMMAND = 'make up';
-const DOCKER_DEMO_URL = 'http://localhost:4443/';
 
 /**
  * @typedef {{ label: string, value: string }} DemoStat
@@ -66,7 +63,6 @@ const DOCKER_DEMO_URL = 'http://localhost:4443/';
  * @typedef {{ createSelectionState: () => DemoSelectionState }} DemoMprUiNamespace
  * @typedef {{
  *   defaults: { sectionKey: string, playlistId: string },
- *   hero: { eyebrow: string, title: string, description: string, details: string },
  *   sections: DemoSection[],
  *   playlists: DemoPlaylist[],
  *   videosByPlaylistId: Record<string, DemoVideoPage[]>
@@ -75,22 +71,15 @@ const DOCKER_DEMO_URL = 'http://localhost:4443/';
  *   layout: HTMLElement & { toggleSidebar?: (force?: boolean) => void },
  *   sidebar: HTMLElement,
  *   sidebarItems: HTMLElement,
- *   rail: HTMLElement,
- *   railLeading: HTMLElement,
- *   railTrailing: HTMLElement,
+ *   rail: HTMLElement & { scrollPrevious: () => void },
  *   railItems: HTMLElement,
  *   workspace: HTMLElement,
  *   drawer: HTMLElement & { show?: () => void, hide?: () => void },
  *   drawerActions: HTMLElement,
  *   drawerBody: HTMLElement,
- *   drawerFooter: HTMLElement,
+ *   loadedContent: HTMLElement,
  *   loadingNotice: HTMLElement,
  *   errorNotice: HTMLElement,
- *   protocolWarning: HTMLElement,
- *   heroEyebrow: HTMLElement,
- *   heroTitle: HTMLElement,
- *   heroDescription: HTMLElement,
- *   heroDetails: HTMLElement,
  *   sectionLabel: HTMLElement,
  *   playlistTitle: HTMLElement,
  *   playlistSummary: HTMLElement,
@@ -104,7 +93,6 @@ const DOCKER_DEMO_URL = 'http://localhost:4443/';
  *   clearSelectionButton: HTMLButtonElement,
  *   openSelectedButton: HTMLButtonElement,
  *   openPlaylistButton: HTMLButtonElement,
- *   closeDrawerButton: HTMLButtonElement,
  *   toggleSidebarButton: HTMLButtonElement
  * }} ExampleElements
  * @typedef {{
@@ -117,7 +105,7 @@ const DOCKER_DEMO_URL = 'http://localhost:4443/';
  *   activePageIndex: number,
  *   loadedVideos: DemoVideo[],
  *   searchQuery: string,
- *   isLoadingNextPage: boolean
+ *   pendingPage: symbol | null
  * }} ExampleState
  */
 
@@ -135,35 +123,22 @@ document.addEventListener('DOMContentLoaded', () => {
 async function initializeEntityWorkspaceDemo() {
   const elements = resolveExampleElements(document);
 
-  if (window.location.protocol === 'file:') {
-    elements.protocolWarning.hidden = false;
-    elements.loadingNotice.hidden = true;
-    return;
-  }
-
-  // Block the demo if not navigated from the Docker entry or standalone page
-  const isDockerMode = window.location.search.includes('entity-demo-docker=2');
-  if (!isDockerMode) {
-    activateDockerBlocker(elements, buildDockerRequiredMessage());
-    return;
-  }
-
   try {
     const demoData = await loadDemoData();
-    const mprUiNamespace = await waitForMprUiNamespace();
+    const mprUiNamespace = getMprUiNamespace();
     const exampleState = createExampleState(demoData, elements, mprUiNamespace);
 
-    hydrateHero(exampleState);
+    renderSidebar(exampleState);
     bindExampleEvents(exampleState);
-    await selectSection(exampleState, exampleState.activeSectionKey, false);
+    elements.loadedContent.hidden = false;
+    selectSection(exampleState, exampleState.activeSectionKey);
 
     elements.loadingNotice.hidden = true;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
   } catch (error) {
+    elements.loadedContent.hidden = true;
     elements.loadingNotice.hidden = true;
-    showExampleError(
-      elements,
-      error instanceof Error ? error.message : `${DEMO_ERROR_CODES.invalidData}: unknown`,
-    );
+    elements.errorNotice.hidden = false;
     throw error;
   }
 }
@@ -175,7 +150,7 @@ async function initializeEntityWorkspaceDemo() {
 async function loadDemoData() {
   const response = await fetch(DEMO_DATA_URL, { credentials: 'same-origin' });
   if (!response.ok) {
-    throw new Error(buildDockerRequiredMessage(`JSON fetch failed with status ${response.status}`));
+    throw new Error(`${DEMO_ERROR_CODES.fixtureUnavailable}: ${DEMO_DATA_URL} (${response.status})`);
   }
 
   /** @type {unknown} */
@@ -231,7 +206,7 @@ function createExampleState(demoData, elements, mprUiNamespace) {
     activePageIndex: 0,
     loadedVideos: [],
     searchQuery: '',
-    isLoadingNextPage: false,
+    pendingPage: null,
   };
 }
 
@@ -249,26 +224,6 @@ function getMprUiNamespace() {
 }
 
 /**
- * @returns {Promise<DemoMprUiNamespace>}
- */
-async function waitForMprUiNamespace() {
-  const demoWindow =
-    /** @type {Window & typeof globalThis & { MPRUI?: DemoMprUiNamespace & { whenAutoOrchestrationReady?: () => Promise<void> } }} */ (
-      window
-    );
-  if (demoWindow.MPRUI && typeof demoWindow.MPRUI.createSelectionState === 'function') {
-    return demoWindow.MPRUI;
-  }
-  if (
-    demoWindow.MPRUI &&
-    typeof demoWindow.MPRUI.whenAutoOrchestrationReady === 'function'
-  ) {
-    await demoWindow.MPRUI.whenAutoOrchestrationReady();
-  }
-  return getMprUiNamespace();
-}
-
-/**
  * Resolves the persistent elements used by the example.
  * @param {Document} ownerDocument
  * @returns {ExampleElements}
@@ -278,22 +233,15 @@ function resolveExampleElements(ownerDocument) {
     layout: requireElement(ownerDocument, 'entity-demo-layout'),
     sidebar: requireElement(ownerDocument, 'entity-demo-sidebar'),
     sidebarItems: requireElement(ownerDocument, 'entity-demo-sidebar-items'),
-    rail: requireElement(ownerDocument, 'entity-demo-rail'),
-    railLeading: requireElement(ownerDocument, 'entity-demo-rail-leading'),
-    railTrailing: requireElement(ownerDocument, 'entity-demo-rail-trailing'),
+    rail: /** @type {ExampleElements['rail']} */ (requireElement(ownerDocument, 'entity-demo-rail')),
     railItems: requireElement(ownerDocument, 'entity-demo-rail-items'),
     workspace: requireElement(ownerDocument, 'entity-demo-workspace'),
     drawer: requireElement(ownerDocument, 'entity-demo-drawer'),
     drawerActions: requireElement(ownerDocument, 'entity-demo-drawer-actions'),
     drawerBody: requireElement(ownerDocument, 'entity-demo-drawer-body'),
-    drawerFooter: requireElement(ownerDocument, 'entity-demo-drawer-footer'),
+    loadedContent: requireElement(ownerDocument, 'entity-demo-loaded'),
     loadingNotice: requireElement(ownerDocument, 'entity-demo-loading'),
     errorNotice: requireElement(ownerDocument, 'entity-demo-error'),
-    protocolWarning: requireElement(ownerDocument, 'entity-demo-protocol-warning'),
-    heroEyebrow: requireElement(ownerDocument, 'entity-demo-hero-eyebrow'),
-    heroTitle: requireElement(ownerDocument, 'entity-demo-hero-title'),
-    heroDescription: requireElement(ownerDocument, 'entity-demo-hero-description'),
-    heroDetails: requireElement(ownerDocument, 'entity-demo-hero-details'),
     sectionLabel: requireElement(ownerDocument, 'entity-demo-section-label'),
     playlistTitle: requireElement(ownerDocument, 'entity-demo-playlist-title'),
     playlistSummary: requireElement(ownerDocument, 'entity-demo-playlist-summary'),
@@ -307,21 +255,8 @@ function resolveExampleElements(ownerDocument) {
     clearSelectionButton: /** @type {HTMLButtonElement} */ (requireElement(ownerDocument, 'entity-demo-clear-selection')),
     openSelectedButton: /** @type {HTMLButtonElement} */ (requireElement(ownerDocument, 'entity-demo-open-selected')),
     openPlaylistButton: /** @type {HTMLButtonElement} */ (requireElement(ownerDocument, 'entity-demo-open-playlist')),
-    closeDrawerButton: /** @type {HTMLButtonElement} */ (requireElement(ownerDocument, 'entity-demo-close-drawer')),
     toggleSidebarButton: /** @type {HTMLButtonElement} */ (requireElement(ownerDocument, 'entity-demo-sidebar-toggle')),
   };
-}
-
-/**
- * Applies the JSON hero copy to the page.
- * @param {ExampleState} exampleState
- * @returns {void}
- */
-function hydrateHero(exampleState) {
-  exampleState.elements.heroEyebrow.textContent = exampleState.data.hero.eyebrow;
-  exampleState.elements.heroTitle.textContent = exampleState.data.hero.title;
-  exampleState.elements.heroDescription.textContent = exampleState.data.hero.description;
-  exampleState.elements.heroDetails.textContent = exampleState.data.hero.details;
 }
 
 /**
@@ -330,16 +265,16 @@ function hydrateHero(exampleState) {
  * @returns {void}
  */
 function bindExampleEvents(exampleState) {
-  exampleState.elements.sidebar.addEventListener('mpr-sidebar-nav:change', async (eventObject) => {
+  exampleState.elements.sidebar.addEventListener('mpr-sidebar-nav:change', (eventObject) => {
     const sectionKey =
       eventObject instanceof CustomEvent && eventObject.detail ? eventObject.detail.key : '';
     if (!sectionKey) {
       return;
     }
-    await selectSection(exampleState, sectionKey, false);
+    selectSection(exampleState, sectionKey);
   });
 
-  exampleState.elements.rail.addEventListener('click', async (eventObject) => {
+  exampleState.elements.rail.addEventListener('click', (eventObject) => {
     const targetElement = eventObject.target;
     if (!(targetElement instanceof Element)) {
       return;
@@ -352,7 +287,7 @@ function bindExampleEvents(exampleState) {
     if (!playlistId) {
       return;
     }
-    await selectPlaylist(exampleState, playlistId, true);
+    selectPlaylist(exampleState, playlistId);
   });
 
   exampleState.elements.workspace.addEventListener('mpr-entity-workspace:load-more', async () => {
@@ -374,7 +309,13 @@ function bindExampleEvents(exampleState) {
       return;
     }
     exampleState.selectionState.setSelected(videoId, targetElement.checked);
+    const preserveFocus = document.activeElement === targetElement;
     renderWorkspace(exampleState);
+    if (preserveFocus) {
+      const checkbox = /** @type {HTMLInputElement | null} */ (exampleState.elements.videoList
+        .querySelector(`input[data-demo-video-select="${CSS.escape(videoId)}"]`));
+      checkbox?.focus({ preventScroll: true });
+    }
   });
 
   exampleState.elements.videoList.addEventListener('click', (eventObject) => {
@@ -416,12 +357,6 @@ function bindExampleEvents(exampleState) {
     openPlaylistDrawer(exampleState, activePlaylist);
   });
 
-  exampleState.elements.closeDrawerButton.addEventListener('click', () => {
-    if (typeof exampleState.elements.drawer.hide === 'function') {
-      exampleState.elements.drawer.hide();
-    }
-  });
-
   exampleState.elements.toggleSidebarButton.addEventListener('click', () => {
     if (typeof exampleState.elements.layout.toggleSidebar === 'function') {
       exampleState.elements.layout.toggleSidebar();
@@ -434,8 +369,9 @@ function bindExampleEvents(exampleState) {
         ? Boolean(eventObject.detail.collapsed)
         : false;
     exampleState.elements.toggleSidebarButton.textContent = collapsed
-      ? 'Show library'
-      : 'Hide library';
+      ? 'Show sections'
+      : 'Hide sections';
+    exampleState.elements.toggleSidebarButton.setAttribute('aria-expanded', String(!collapsed));
   });
 }
 
@@ -443,10 +379,9 @@ function bindExampleEvents(exampleState) {
  * Switches the active sidebar section.
  * @param {ExampleState} exampleState
  * @param {string} sectionKey
- * @param {boolean} openDrawer
- * @returns {Promise<void>}
+ * @returns {void}
  */
-async function selectSection(exampleState, sectionKey, openDrawer) {
+function selectSection(exampleState, sectionKey) {
   exampleState.activeSectionKey = sectionKey;
 
   const visiblePlaylists = getVisiblePlaylists(exampleState);
@@ -458,39 +393,41 @@ async function selectSection(exampleState, sectionKey, openDrawer) {
     exampleState.activePlaylistId = visiblePlaylists[0].id;
   }
 
-  renderSidebar(exampleState);
+  exampleState.elements.sidebarItems.querySelectorAll('[data-mpr-sidebar-key]').forEach((sectionButton) => {
+    sectionButton.setAttribute('aria-pressed', String(sectionButton.getAttribute('data-mpr-sidebar-key') === sectionKey));
+  });
   renderRail(exampleState);
-  await selectPlaylist(exampleState, exampleState.activePlaylistId, openDrawer);
+  selectPlaylist(exampleState, exampleState.activePlaylistId);
 }
 
 /**
  * Switches the active playlist.
  * @param {ExampleState} exampleState
  * @param {string} playlistId
- * @param {boolean} openDrawer
- * @returns {Promise<void>}
+ * @returns {void}
  */
-async function selectPlaylist(exampleState, playlistId, openDrawer) {
+function selectPlaylist(exampleState, playlistId) {
   exampleState.activePlaylistId = playlistId;
   exampleState.activePageIndex = 0;
   exampleState.searchQuery = '';
-  exampleState.isLoadingNextPage = false;
+  exampleState.pendingPage = null;
   exampleState.elements.searchInput.value = '';
   exampleState.selectionState.clear();
 
   const playlistPages = requireVideoPages(exampleState, playlistId);
   exampleState.loadedVideos = playlistPages[0].items.slice();
 
-  exampleState.elements.workspace.setAttribute('busy', 'true');
-  await waitForFrame();
   exampleState.elements.workspace.removeAttribute('busy');
-
-  renderRail(exampleState);
-  renderWorkspace(exampleState);
-
-  if (openDrawer) {
-    openPlaylistDrawer(exampleState, requirePlaylist(exampleState));
+  const focusedControl = document.activeElement;
+  exampleState.elements.railItems.querySelectorAll('mpr-entity-tile[data-playlist-id]').forEach((tile) => {
+    const selected = tile.getAttribute('data-playlist-id') === playlistId;
+    tile.toggleAttribute('selected', selected);
+    tile.querySelector('.entity-demo__tile-select')?.setAttribute('aria-pressed', String(selected));
+  });
+  if (focusedControl instanceof HTMLElement && exampleState.elements.railItems.contains(focusedControl)) {
+    focusedControl.focus({ preventScroll: true });
   }
+  renderWorkspace(exampleState);
 }
 
 /**
@@ -499,27 +436,24 @@ async function selectPlaylist(exampleState, playlistId, openDrawer) {
  * @returns {Promise<void>}
  */
 async function loadNextPage(exampleState) {
-  if (exampleState.isLoadingNextPage) {
+  if (exampleState.pendingPage) {
     return;
   }
 
   const playlistId = exampleState.activePlaylistId;
   const playlistPages = requireVideoPages(exampleState, playlistId);
   const nextPageIndex = exampleState.activePageIndex + 1;
-  if (nextPageIndex >= playlistPages.length) {
+  const nextPage = playlistPages[nextPageIndex];
+  if (!nextPage) {
     return;
   }
 
-  exampleState.isLoadingNextPage = true;
+  const request = Symbol('video page');
+  exampleState.pendingPage = request;
   exampleState.elements.workspace.setAttribute('busy', 'true');
   try {
     await waitForFrame();
-    if (exampleState.activePlaylistId !== playlistId) {
-      return;
-    }
-
-    const nextPage = playlistPages[nextPageIndex];
-    if (!nextPage) {
+    if (exampleState.pendingPage !== request) {
       return;
     }
 
@@ -527,10 +461,10 @@ async function loadNextPage(exampleState) {
     exampleState.loadedVideos = exampleState.loadedVideos.concat(nextPage.items);
     renderWorkspace(exampleState);
   } finally {
-    if (exampleState.activePlaylistId === playlistId) {
+    if (exampleState.pendingPage === request) {
+      exampleState.pendingPage = null;
       exampleState.elements.workspace.removeAttribute('busy');
     }
-    exampleState.isLoadingNextPage = false;
   }
 }
 
@@ -546,18 +480,13 @@ function renderSidebar(exampleState) {
     const buttonElement = document.createElement('button');
     buttonElement.type = 'button';
     buttonElement.className = 'entity-demo__sidebar-button';
-    buttonElement.dataset.active = section.key === exampleState.activeSectionKey ? 'true' : 'false';
     buttonElement.setAttribute('data-mpr-sidebar-key', section.key);
 
     const labelElement = document.createElement('span');
     labelElement.className = 'entity-demo__sidebar-label';
     labelElement.textContent = section.label;
 
-    const descriptionElement = document.createElement('span');
-    descriptionElement.className = 'entity-demo__sidebar-description';
-    descriptionElement.textContent = section.description;
-
-    buttonElement.append(labelElement, descriptionElement);
+    buttonElement.append(labelElement);
     fragment.appendChild(buttonElement);
   });
 
@@ -573,23 +502,15 @@ function renderSidebar(exampleState) {
 function renderRail(exampleState) {
   const activeSection = requireSection(exampleState);
   const visiblePlaylists = getVisiblePlaylists(exampleState);
+  exampleState.elements.railItems.replaceChildren();
   exampleState.elements.rail.setAttribute('label', `${activeSection.label} playlists`);
-
-  const leadingPill = document.createElement('span');
-  leadingPill.className = 'entity-demo__pill';
-  leadingPill.textContent = `${visiblePlaylists.length} collections`;
-  exampleState.elements.railLeading.replaceChildren(leadingPill);
-
-  const trailingCopy = document.createElement('span');
-  trailingCopy.className = 'entity-demo__pill';
-  trailingCopy.textContent = activeSection.description;
-  exampleState.elements.railTrailing.replaceChildren(trailingCopy);
 
   const fragment = document.createDocumentFragment();
   visiblePlaylists.forEach((playlist) => {
     fragment.appendChild(createPlaylistTileElement(playlist, playlist.id === exampleState.activePlaylistId));
   });
   exampleState.elements.railItems.replaceChildren(fragment);
+  exampleState.elements.rail.scrollPrevious();
 }
 
 /**
@@ -782,52 +703,18 @@ function createPlaylistTileElement(playlist, selected) {
     tileElement.setAttribute('selected', 'true');
   }
 
-  const badgeElement = document.createElement('span');
-  badgeElement.slot = 'badge';
-  badgeElement.className = 'entity-demo__tag';
-  badgeElement.textContent = playlist.badge;
-
-  const actionElement = document.createElement('span');
-  actionElement.slot = 'actions';
-  actionElement.className = 'entity-demo__pill';
-  actionElement.textContent = playlist.runtimeLabel;
-
-  const titleElement = document.createElement('div');
-  titleElement.slot = 'title';
-  titleElement.className = 'entity-demo__tile-title';
-
-  const swatchElement = document.createElement('div');
-  swatchElement.className = 'entity-demo__swatch';
-  swatchElement.style.setProperty('--demo-accent-start', playlist.accent);
-  swatchElement.style.setProperty('--demo-accent-end', playlist.accentAlt);
-
-  const swatchLabelElement = document.createElement('span');
-  swatchLabelElement.className = 'entity-demo__swatch-label';
-  swatchLabelElement.textContent = playlist.swatchLabel;
-  swatchElement.appendChild(swatchLabelElement);
-
-  const titleCopyElement = document.createElement('div');
-  titleCopyElement.className = 'entity-demo__tile-copy';
-
-  const nameElement = document.createElement('span');
-  nameElement.className = 'entity-demo__tile-name';
+  const nameElement = document.createElement('button');
+  nameElement.type = 'button';
+  nameElement.slot = 'title';
+  nameElement.className = 'entity-demo__tile-select';
+  nameElement.setAttribute('aria-pressed', String(selected));
   nameElement.textContent = playlist.title;
 
-  const subtitleElement = document.createElement('span');
-  subtitleElement.className = 'entity-demo__tile-subtitle';
-  subtitleElement.textContent = playlist.summary;
+  const metaElement = document.createElement('span');
+  metaElement.slot = 'meta';
+  metaElement.textContent = playlist.meta;
 
-  titleCopyElement.append(nameElement, subtitleElement);
-  titleElement.append(swatchElement, titleCopyElement);
-
-  const metaElement = document.createDocumentFragment();
-  playlist.tags.forEach((tag) => {
-    const tagEl = createTagElement(tag);
-    tagEl.slot = 'meta';
-    metaElement.appendChild(tagEl);
-  });
-
-  tileElement.append(badgeElement, actionElement, titleElement, metaElement);
+  tileElement.append(nameElement, metaElement);
   return tileElement;
 }
 
@@ -852,17 +739,8 @@ function createVideoCardElement(video, selected) {
   checkboxElement.type = 'checkbox';
   checkboxElement.checked = selected;
   checkboxElement.setAttribute('data-demo-video-select', video.id);
+  checkboxElement.setAttribute('aria-label', video.title);
   selectLabel.appendChild(checkboxElement);
-
-  const mediaElement = document.createElement('div');
-  mediaElement.slot = 'media';
-  mediaElement.className = 'entity-demo__video-frame';
-  mediaElement.style.setProperty('--demo-accent-start', video.accent);
-  mediaElement.style.setProperty('--demo-accent-end', video.accentAlt);
-  const mediaLabel = document.createElement('span');
-  mediaLabel.className = 'entity-demo__video-frame-label';
-  mediaLabel.textContent = video.thumbnailLabel;
-  mediaElement.appendChild(mediaLabel);
 
   const titleElement = document.createElement('div');
   titleElement.slot = 'title';
@@ -889,7 +767,7 @@ function createVideoCardElement(video, selected) {
   actionsElement.className = 'entity-demo__video-actions';
   const detailButton = document.createElement('button');
   detailButton.type = 'button';
-  detailButton.className = 'entity-demo__video-action';
+  detailButton.className = 'demo-button entity-demo__video-action';
   detailButton.setAttribute('data-demo-video-action', 'details');
   detailButton.setAttribute('data-video-id', video.id);
   detailButton.textContent = 'Details';
@@ -909,7 +787,6 @@ function createVideoCardElement(video, selected) {
   footerElement.append(footerCopy, statusElement);
   cardElement.append(
     selectLabel,
-    mediaElement,
     titleElement,
     metaElement,
     summaryElement,
@@ -1078,48 +955,6 @@ function requireElement(ownerDocument, elementId) {
     throw new Error(`${DEMO_ERROR_CODES.missingElement}: ${elementId}`);
   }
   return matchingElement;
-}
-
-/**
- * @param {ExampleElements} elements
- * @param {string} message
- * @returns {void}
- */
-function showExampleError(elements, message) {
-  elements.errorNotice.textContent = message;
-  elements.errorNotice.hidden = false;
-}
-
-/**
- * @param {ExampleElements} elements
- * @param {string} message
- * @returns {void}
- */
-function activateDockerBlocker(elements, message) {
-  const normalizedMessage = message.indexOf(`${DEMO_ERROR_CODES.dockerRequired}: `) === 0
-    ? message.slice(`${DEMO_ERROR_CODES.dockerRequired}: `.length)
-    : message;
-  document.body.setAttribute('data-entity-demo-mode', 'blocked');
-  elements.loadingNotice.hidden = true;
-  elements.errorNotice.textContent = normalizedMessage;
-  elements.errorNotice.hidden = false;
-  elements.protocolWarning.hidden = true;
-  elements.layout.hidden = true;
-  elements.drawer.hidden = true;
-}
-
-/**
- * @param {string=} detail
- * @returns {string}
- */
-function buildDockerRequiredMessage(detail) {
-  const baseMessage =
-    `This page is intentionally wired to the Docker-mounted demo bundle. Start ` +
-    `${DOCKER_START_COMMAND} and open ${DOCKER_DEMO_URL}. Then use the shared header to open Entity workspace.`;
-  if (!detail) {
-    return `${baseMessage} Direct static serving is blocked on purpose.`;
-  }
-  return `${baseMessage} Direct static serving is blocked on purpose because ${detail}.`;
 }
 
 /**

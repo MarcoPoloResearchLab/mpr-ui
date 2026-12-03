@@ -1,0 +1,128 @@
+.auth-demo-tabs {
+  margin-block-end: 0.875rem;
+}
+
+.auth-demo-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.auth-demo-stack,
+.auth-demo-side {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.875rem;
+  min-width: 0;
+}
+
+.auth-demo-side {
+  border-inline-start: 1px solid var(--demo-border);
+}
+
+.auth-demo-side :is(h3, p),
+.auth-demo-stack p {
+  margin: 0;
+}
+
+.auth-demo-side h3 {
+  font-size: 0.9375rem;
+}
+
+.auth-demo-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.auth-demo-owner,
+.auth-demo-stack mpr-password-auth,
+.auth-demo-stack mpr-account-panel,
+.auth-demo-diagnostics {
+  min-width: 0;
+  width: 100%;
+}
+
+.auth-demo-owner {
+  border: 1px solid var(--demo-border);
+  border-radius: var(--demo-panel-radius);
+}
+
+.auth-demo-owner .mpr-header {
+  background: transparent;
+  border: 0;
+}
+
+.auth-demo-standalone {
+  padding: 0.75rem;
+}
+
+.auth-demo-diagnostics {
+  border-block-start: 1px solid var(--demo-border);
+  padding-block-start: 0.625rem;
+}
+
+.auth-demo-diagnostics summary {
+  cursor: pointer;
+}
+
+.auth-demo-diagnostics mpr-auth-diagnostics {
+  margin-block-start: 0.5rem;
+}
+
+.auth-demo-events {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth-demo-events li {
+  padding: 0.5rem 0;
+  font: 0.75rem/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+
+.auth-demo-events li + li {
+  border-block-start: 1px solid var(--demo-border);
+}
+
+.auth-demo-message {
+  color: var(--demo-text);
+  margin-block: 0.75rem;
+}
+
+.auth-demo-unlink-guidance,
+.auth-demo-link-guidance,
+mpr-account-panel[action="unlink"][data-mpr-account-panel-error="mpr-ui.account_panel.identities_required"] {
+  display: none;
+}
+
+mpr-account-panel[action="unlink"] ~ .auth-demo-unlink-guidance,
+[data-auth-live]:has(#demo-auth-owner[data-mpr-auth-status="unauthenticated"] [data-mpr-auth-action="apple"])
+  mpr-account-panel[action="password-link-verify"][token-fragment-parameter] ~ .auth-demo-link-guidance {
+  display: block;
+}
+
+.auth-demo-settings {
+  padding: 0;
+  width: min(28rem, 100% - 1.5rem);
+  color: var(--demo-text);
+  background-color: var(--demo-surface);
+}
+
+.auth-demo-settings::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+@media (max-width: 44rem) {
+  .auth-demo-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-demo-side {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--demo-border);
+  }
+}

@@ -3,273 +3,292 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:," />
-    <title>mpr-ui Component Gallery</title>
+    <title>Components · MPR UI</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="../mpr-ui.css" />
-    <script defer src="../mpr-ui.js"></script>
-    <style>
-      body {
-        min-height: 100vh;
-        margin: 0;
-        background: var(--mpr-color-surface-primary, #f8fafc);
-        color: var(--mpr-color-text-primary, #0f172a);
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      }
-
-      .component-gallery {
-        width: min(100% - 2rem, 72rem);
-        margin: 0 auto;
-        padding: 3rem 0 8rem;
-      }
-
-      .component-gallery__hero,
-      .component-gallery__section {
-        margin-bottom: 2rem;
-      }
-
-      .component-gallery__section--menus {
-        position: relative;
-        z-index: 2101;
-      }
-
-      .component-gallery__hero h1,
-      .component-gallery__section h2,
-      .component-gallery__card h3 {
-        margin-top: 0;
-      }
-
-      .component-gallery__hero p,
-      .component-gallery__section > p,
-      .component-gallery__card > p {
-        color: var(--mpr-color-text-muted, #64748b);
-      }
-
-      .component-gallery__grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-        gap: 1rem;
-        align-items: start;
-      }
-
-      .component-gallery__card {
-        min-width: 0;
-        border: 1px solid var(--mpr-color-border, rgba(148, 163, 184, 0.35));
-        border-radius: 0.75rem;
-        padding: 1.25rem;
-        background: var(--mpr-color-surface-elevated, #ffffff);
-        box-shadow: var(--mpr-shadow-elevated, 0 8px 16px rgba(15, 23, 42, 0.12));
-      }
-
-      .component-gallery__card--wide {
-        grid-column: 1 / -1;
-      }
-
-      .component-gallery__links {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.75rem;
-        padding: 0;
-        list-style: none;
-      }
-
-      .component-gallery__links a {
-        color: var(--mpr-color-accent, #0ea5e9);
-        font-weight: 700;
-      }
-
-      .component-gallery__settings-copy {
-        margin: 0;
-        padding: 0.75rem;
-        border-radius: 0.5rem;
-        background: var(--mpr-chip-bg, rgba(148, 163, 184, 0.14));
-      }
-
-      .component-gallery__legal {
-        max-height: 32rem;
-        overflow: auto;
-      }
-    </style>
     <link rel="stylesheet" href="./demo.css" />
+    <link rel="stylesheet" href="./components.css" />
+    <script type="module" src="./demo.js"></script>
+    <script type="module" src="./components.js"></script>
+    <script defer src="../mpr-ui.js"></script>
   </head>
-  <body class="theme-dark" data-demo-palette="default" data-mpr-theme="dark">
-    <mpr-header
-      brand-label="mpr-ui component gallery"
-      brand-href="./components.html"
-      horizontal-links='{
-        "alignment": "right",
-        "links": [
-          { "label": "Demo hub", "href": "../index.html" },
-          { "label": "TAuth", "href": "./tauth-demo.html" },
-          { "label": "Provider chooser", "href": "./auth-provider-chooser.html" },
-          { "label": "Entity workspace", "href": "./entity-workspace.html?entity-demo-docker=2" }
-        ]
-      }'
-      sticky="false"
-    ></mpr-header>
+  <body class="demo-site" data-demo-page="components">
+    <header class="demo-header" data-demo-header></header>
 
-    <main class="component-gallery">
-      <section class="component-gallery__hero">
-        <p>Reusable visual primitives</p>
-        <h1>Component gallery</h1>
-        <p>
-          This page exercises the general-purpose shell, menu, theme, settings, site,
-          card, band, and legal-document components. Auth and collection components
-          link to their focused interactive demos below.
-        </p>
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Components</h1>
+        <p>Try the controls and explore the integration examples.</p>
+      </header>
+
+      <nav class="demo-controls gallery-index" aria-label="Component categories">
+        <a class="demo-button" href="#navigation">Navigation</a>
+        <a class="demo-button" href="#appearance">Appearance</a>
+        <a class="demo-button" href="#content">Content</a>
+        <a class="demo-button" href="#authentication">Authentication</a>
+        <a class="demo-button" href="#workspace">Workspace</a>
+      </nav>
+
+      <section id="navigation" class="gallery-group" aria-labelledby="gallery-navigation-title">
+        <h2 id="gallery-navigation-title">Navigation and shell</h2>
+
+        <article class="demo-panel" aria-labelledby="gallery-menu-title">
+          <header class="demo-panel-heading">
+            <div>
+              <h3 id="gallery-menu-title">Sectioned dropdown</h3>
+              <p class="demo-muted">Change placement, then expand Tools to reveal another link.</p>
+            </div>
+            <a class="gallery-reference" href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-dropdown" aria-label="mpr-dropdown reference"><code>mpr-dropdown</code></a>
+          </header>
+          <div class="demo-panel-body gallery-specimen">
+            <div class="demo-controls gallery-controls">
+              <label for="gallery-placement">Placement</label>
+              <select id="gallery-placement" class="demo-select">
+                <option value="bottom">Below trigger</option>
+                <option value="top">Above trigger</option>
+              </select>
+            </div>
+            <div class="gallery-stage gallery-menu-stage">
+              <mpr-dropdown
+                id="gallery-dropdown"
+                menu='{
+                  "label": "Explore products",
+                  "placement": "bottom",
+                  "sections": [
+                    { "id": "platform", "label": "Platform", "mode": "static", "links": [
+                      { "label": "MPR Lab", "href": "https://mprlab.com", "target": "_blank" }
+                    ] },
+                    { "id": "products", "label": "Products", "mode": "expanded", "links": [
+                      { "label": "LoopAware", "href": "https://loopaware.mprlab.com", "target": "_blank" },
+                      { "label": "Gravity Notes", "href": "https://gravity.mprlab.com", "target": "_blank" }
+                    ] },
+                    { "id": "tools", "label": "Tools", "mode": "collapsed", "links": [
+                      { "label": "Prompt Bubbles", "href": "https://prompts.mprlab.com", "target": "_blank" }
+                    ] }
+                  ]
+                }'
+              ></mpr-dropdown>
+            </div>
+            <details class="gallery-markup">
+              <summary>Dropdown markup</summary>
+              <pre><code id="gallery-dropdown-source"></code></pre>
+            </details>
+          </div>
+        </article>
+
+        <article class="demo-panel" aria-labelledby="gallery-shell-title">
+          <header class="demo-panel-heading">
+            <div>
+              <h3 id="gallery-shell-title">Header and footer</h3>
+              <p class="demo-muted">Use the footer’s Library links menu to see an upward-opening menu in context.</p>
+            </div>
+            <nav class="demo-controls gallery-references" aria-label="Shell component references">
+              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-header" aria-label="mpr-header reference"><code>mpr-header</code></a>
+              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-footer" aria-label="mpr-footer reference"><code>mpr-footer</code></a>
+            </nav>
+          </header>
+          <div class="demo-panel-body">
+            <div class="gallery-stage gallery-shell-sample">
+              <mpr-header
+                id="gallery-header"
+                brand-label="Video library"
+                brand-href="./entity-workspace.html"
+                horizontal-links='{
+                  "alignment": "right",
+                  "links": [
+                    { "label": "Workspace", "href": "./entity-workspace.html" },
+                    { "label": "Components", "href": "./components.html" }
+                  ]
+                }'
+                sticky="false"
+                size="small"
+              ></mpr-header>
+              <mpr-footer
+                id="gallery-footer"
+                prefix-text="Video library"
+                privacy-link-hidden="true"
+                theme-config='{"enabled":false}'
+                menu='{
+                  "label": "Library links",
+                  "placement": "top",
+                  "sections": [
+                    { "id": "demos", "label": "Demos", "mode": "static", "links": [
+                      { "label": "Workspace", "href": "./entity-workspace.html" },
+                      { "label": "Authentication", "href": "./tauth-demo.html" }
+                    ] }
+                  ]
+                }'
+                sticky="false"
+                size="small"
+              ></mpr-footer>
+            </div>
+          </div>
+        </article>
       </section>
 
-      <section class="component-gallery__section component-gallery__section--menus" aria-labelledby="gallery-menu-title">
-        <h2 id="gallery-menu-title">Sectioned dropdown menus</h2>
-        <p>Both placements and all three section modes use the same validated <code>menu</code> contract.</p>
-        <div class="component-gallery__grid">
-          <article class="component-gallery__card">
-            <h3>Open below</h3>
-            <mpr-dropdown
-              id="gallery-dropdown-bottom"
-              menu='{
-                "label": "Explore products",
-                "placement": "bottom",
-                "sections": [
-                  { "id": "platform", "label": "Platform", "mode": "static", "links": [
-                    { "label": "MPR Lab", "href": "https://mprlab.com", "target": "_blank" }
-                  ] },
-                  { "id": "products", "label": "Products", "mode": "expanded", "links": [
-                    { "label": "LoopAware", "href": "https://loopaware.mprlab.com", "target": "_blank" },
-                    { "label": "Gravity Notes", "href": "https://gravity.mprlab.com", "target": "_blank" }
-                  ] },
-                  { "id": "tools", "label": "Tools", "mode": "collapsed", "links": [
-                    { "label": "Prompt Bubbles", "href": "https://prompts.mprlab.com", "target": "_blank" }
-                  ] }
-                ]
-              }'
-            ></mpr-dropdown>
+      <section id="appearance" class="gallery-group" aria-labelledby="gallery-appearance-title">
+        <h2 id="gallery-appearance-title">Appearance</h2>
+        <article class="demo-panel" aria-labelledby="gallery-theme-title">
+          <header class="demo-panel-heading">
+            <div>
+              <h3 id="gallery-theme-title">Theme controls</h3>
+              <p class="demo-muted">Choose a control and apply a theme to the sample below.</p>
+            </div>
+            <a class="gallery-reference" href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-theme-toggle" aria-label="mpr-theme-toggle reference"><code>mpr-theme-toggle</code></a>
+          </header>
+          <div class="demo-panel-body gallery-specimen">
+            <div class="demo-controls gallery-controls">
+              <label for="gallery-theme-kind">Theme control</label>
+              <select id="gallery-theme-kind" class="demo-select">
+                <option value="switch">Switch</option>
+                <option value="cycle">Cycle</option>
+                <option value="quadrant">Quadrant</option>
+              </select>
+            </div>
+            <div id="gallery-theme-preview" class="gallery-stage gallery-theme-preview">
+              <div>
+                <strong>Launch Queue</strong>
+                <p class="gallery-theme-context">Video library</p>
+              </div>
+              <mpr-theme-toggle id="gallery-theme-toggle" aria-label="Change preview theme"></mpr-theme-toggle>
+              <div class="gallery-theme-row">
+                <span>Caption walkthrough</span>
+                <span class="gallery-theme-status">Ready</span>
+              </div>
+            </div>
+            <details class="gallery-markup">
+              <summary>Theme markup</summary>
+              <pre><code id="gallery-theme-source"></code></pre>
+            </details>
+          </div>
+        </article>
+      </section>
+
+      <section id="content" class="gallery-group" aria-labelledby="gallery-content-title">
+        <h2 id="gallery-content-title">Content</h2>
+
+        <div class="gallery-content-grid">
+          <article class="demo-panel" aria-labelledby="gallery-settings-title">
+            <header class="demo-panel-heading">
+              <h3 id="gallery-settings-title">Settings disclosure</h3>
+              <a class="gallery-reference" href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-settings" aria-label="mpr-settings reference"><code>mpr-settings</code></a>
+            </header>
+            <div class="demo-panel-body">
+              <mpr-settings label="Playback preferences">
+                <dl slot="panel" class="gallery-preferences">
+                  <div><dt>Speed</dt><dd>1×</dd></div>
+                  <div><dt>Captions</dt><dd>On</dd></div>
+                </dl>
+              </mpr-settings>
+            </div>
           </article>
 
-          <article class="component-gallery__card">
-            <h3>Open above</h3>
-            <mpr-dropdown
-              id="gallery-dropdown-top"
-              menu='{
-                "label": "Open resources",
-                "placement": "top",
-                "sections": [
-                  { "id": "documentation", "label": "Documentation", "mode": "static", "links": [
-                    { "label": "Component reference", "href": "../docs/custom-elements.md" },
-                    { "label": "Integration guide", "href": "../docs/integration-guide.md" }
-                  ] }
-                ]
-              }'
-            ></mpr-dropdown>
+          <article class="demo-panel" aria-labelledby="gallery-sites-title">
+            <header class="demo-panel-heading">
+              <h3 id="gallery-sites-title">Site catalog</h3>
+              <a class="gallery-reference" href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-sites" aria-label="mpr-sites reference"><code>mpr-sites</code></a>
+            </header>
+            <div class="demo-panel-body">
+              <mpr-sites
+                heading="MPR Lab network"
+                variant="list"
+                links='[
+                  { "label": "MPR Lab", "url": "https://mprlab.com", "target": "_blank" },
+                  { "label": "LoopAware", "url": "https://loopaware.mprlab.com", "target": "_blank" },
+                  { "label": "Gravity Notes", "url": "https://gravity.mprlab.com", "target": "_blank" }
+                ]'
+              ></mpr-sites>
+            </div>
           </article>
         </div>
-      </section>
 
-      <section class="component-gallery__section" aria-labelledby="gallery-controls-title">
-        <h2 id="gallery-controls-title">Theme, settings, and site links</h2>
-        <div class="component-gallery__grid">
-          <article class="component-gallery__card">
-            <h3>Theme toggle</h3>
-            <mpr-theme-toggle
-              theme-control='{"kind":"cycle","choices":["light","dark"]}'
-              label="Change theme"
-              show-label="true"
-              theme-config='{
-                "targets": ["body"],
-                "initialMode": "light",
-                "modes": [
-                  { "value": "light", "classList": ["theme-light"] },
-                  { "value": "dark", "classList": ["theme-dark"] }
-                ]
+        <article class="demo-panel" aria-labelledby="gallery-band-title">
+          <header class="demo-panel-heading">
+            <h3 id="gallery-band-title">Band and project card</h3>
+            <nav class="demo-controls gallery-references" aria-label="Content component references">
+              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-band" aria-label="mpr-band reference"><code>mpr-band</code></a>
+              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-card" aria-label="mpr-card reference"><code>mpr-card</code></a>
+            </nav>
+          </header>
+          <div class="demo-panel-body">
+            <mpr-band
+              class="gallery-band"
+              category="tools"
+              theme='{
+                "background": "var(--demo-canvas)",
+                "panel": "var(--demo-surface-elevated)",
+                "text": "var(--demo-text)",
+                "muted": "var(--demo-muted)",
+                "accent": "var(--demo-blue)",
+                "border": "var(--demo-border)"
               }'
-            ></mpr-theme-toggle>
-          </article>
+            >
+              <mpr-card
+                card='{
+                  "id": "gravity-notes",
+                  "title": "Gravity Notes",
+                  "description": "A note-taking app from Marco Polo Research Lab.",
+                  "status": "production",
+                  "url": "https://gravity.mprlab.com"
+                }'
+              ></mpr-card>
+            </mpr-band>
+          </div>
+        </article>
 
-          <article class="component-gallery__card">
-            <h3>Settings disclosure</h3>
-            <mpr-settings label="Demo preferences">
-              <p slot="panel" class="component-gallery__settings-copy">
-                Host-owned settings content stays inside the component panel.
-              </p>
-            </mpr-settings>
-          </article>
-
-          <article class="component-gallery__card component-gallery__card--wide">
-            <h3>Site catalog</h3>
-            <mpr-sites
-              heading="MPR Lab network"
-              variant="grid"
-              columns="3"
-              links='[
-                { "label": "MPR Lab", "url": "https://mprlab.com", "target": "_blank" },
-                { "label": "LoopAware", "url": "https://loopaware.mprlab.com", "target": "_blank" },
-                { "label": "Gravity Notes", "url": "https://gravity.mprlab.com", "target": "_blank" }
-              ]'
-            ></mpr-sites>
-          </article>
-        </div>
+        <article class="demo-panel" aria-labelledby="gallery-legal-title">
+          <header class="demo-panel-heading">
+            <h3 id="gallery-legal-title">Legal document</h3>
+            <a class="gallery-reference" href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-legal-document" aria-label="mpr-legal-document reference"><code>mpr-legal-document</code></a>
+          </header>
+          <div class="demo-panel-body">
+            <details class="gallery-legal">
+              <summary>Privacy notice example</summary>
+              <mpr-legal-document
+                type="privacy"
+                product-name="MPR UI Component Gallery"
+                service-data-description="component preferences and local demo interactions"
+                effective-date-text="Demonstration copy"
+              ></mpr-legal-document>
+            </details>
+          </div>
+        </article>
       </section>
 
-      <section class="component-gallery__section" aria-labelledby="gallery-content-title">
-        <h2 id="gallery-content-title">Bands, cards, and legal documents</h2>
-        <div class="component-gallery__grid">
-          <mpr-band class="component-gallery__card component-gallery__card--wide" category="tools">
-            <mpr-card
-              card='{
-                "id": "gallery-card",
-                "title": "Composable project card",
-                "description": "Cards can live inside themed bands or stand alone and expose flip and action events.",
-                "status": "production",
-                "url": "https://mprlab.com"
-              }'
-            ></mpr-card>
-          </mpr-band>
+      <div class="gallery-content-grid gallery-catalog">
+        <section id="authentication" class="demo-panel" aria-labelledby="gallery-authentication-title">
+          <header class="demo-panel-heading">
+            <h2 id="gallery-authentication-title">Authentication</h2>
+            <a href="./tauth-demo.html">Try authentication →</a>
+          </header>
+          <ul class="demo-panel-body gallery-links">
+            <li><a href="./tauth-demo.html"><code>mpr-auth-provider-chooser</code></a></li>
+            <li><a href="./tauth-demo.html?view=sign-in&amp;surface=standalone"><code>mpr-login-button</code></a></li>
+            <li><a href="./tauth-demo.html?view=sign-in"><code>mpr-password-auth</code></a></li>
+            <li><a href="./tauth-demo.html?view=account"><code>mpr-account-panel</code></a></li>
+            <li><a href="./tauth-demo.html?view=account"><code>mpr-auth-diagnostics</code></a></li>
+            <li><a href="./tauth-demo.html?view=sign-in"><code>mpr-user</code></a></li>
+          </ul>
+        </section>
 
-          <article class="component-gallery__card component-gallery__card--wide component-gallery__legal">
-            <mpr-legal-document
-              type="privacy"
-              product-name="mpr-ui Gallery"
-              service-data-description="component preferences and local demo interactions"
-              effective-date-text="Demonstration copy"
-            ></mpr-legal-document>
-          </article>
-        </div>
-      </section>
-
-      <section class="component-gallery__section" aria-labelledby="gallery-specialized-title">
-        <h2 id="gallery-specialized-title">Focused interactive demos</h2>
-        <ul class="component-gallery__links">
-          <li><a href="../index.html">Provider-aware header and footer</a></li>
-          <li><a href="./tauth-demo.html">Email/password and account management</a></li>
-          <li><a href="./auth-provider-chooser.html">Apple, Google, and email chooser</a></li>
-          <li><a href="./standalone.html">Login button and user menu</a></li>
-          <li><a href="./entity-workspace.html?entity-demo-docker=2">Entity workspace kit and detail drawer</a></li>
-        </ul>
-      </section>
+        <section id="workspace" class="demo-panel" aria-labelledby="gallery-workspace-title">
+          <header class="demo-panel-heading">
+            <h2 id="gallery-workspace-title">Workspace</h2>
+            <a href="./entity-workspace.html">Try the workspace →</a>
+          </header>
+          <ul class="demo-panel-body gallery-links">
+            <li><a href="./entity-workspace.html#entity-demo-layout"><code>mpr-workspace-layout</code></a></li>
+            <li><a href="./entity-workspace.html#entity-demo-sidebar"><code>mpr-sidebar-nav</code></a></li>
+            <li><a href="./entity-workspace.html#entity-demo-rail"><code>mpr-entity-rail</code></a></li>
+            <li><a href="./entity-workspace.html#entity-demo-rail"><code>mpr-entity-tile</code></a></li>
+            <li><a href="./entity-workspace.html#entity-demo-workspace"><code>mpr-entity-workspace</code></a></li>
+            <li><a href="./entity-workspace.html#entity-demo-video-list"><code>mpr-entity-card</code></a></li>
+            <li><a href="./entity-workspace.html#entity-demo-video-list"><code>mpr-detail-drawer</code></a></li>
+          </ul>
+        </section>
+      </div>
     </main>
 
-    <mpr-footer
-      prefix-text="mpr-ui gallery"
-      privacy-link-label="Component reference"
-      privacy-link-href="../docs/custom-elements.md"
-      menu='{
-        "label": "Library demos",
-        "placement": "top",
-        "sections": [
-          { "id": "platform", "label": "Platform", "mode": "static", "links": [
-            { "label": "Demo hub", "href": "../index.html" }
-          ] },
-          { "id": "capabilities", "label": "Capabilities", "mode": "expanded", "links": [
-            { "label": "Authentication", "href": "./tauth-demo.html" },
-            { "label": "Entity workspace", "href": "./entity-workspace.html?entity-demo-docker=2" }
-          ] },
-          { "id": "references", "label": "References", "mode": "collapsed", "links": [
-            { "label": "Custom elements", "href": "../docs/custom-elements.md" },
-            { "label": "Architecture", "href": "../ARCHITECTURE.md" }
-          ] }
-        ]
-      }'
-      sticky="false"
-    ></mpr-footer>
+    <footer class="demo-footer" data-demo-footer></footer>
   </body>
 </html>
