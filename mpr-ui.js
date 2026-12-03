@@ -126,8 +126,6 @@
     "token-fragment-parameter";
   var AUTH_FORM_STYLE_ID = "mpr-ui-auth-form-styles";
   var PASSWORD_POLICY_VIOLATION_ERROR_CODE = "password_policy_violation";
-  var PASSWORD_POLICY_VIOLATION_MESSAGE =
-    "This password does not meet the application's requirements. Choose a different password.";
   var INVITATION_COMPLETE_MODE = "invitation-complete";
   var HIDE_PASSWORD_RESET_ATTRIBUTE = "hide-password-reset";
   var INVITATION_COMPLETE_PATH_REQUIRED_MESSAGE =
@@ -186,6 +184,7 @@
     invitationCompletionUncertain: "Couldn't confirm setup. If you already set a password, try signing in with email.",
     confirmPassword: "Confirm password",
     passwordMismatch: "Passwords do not match.",
+    passwordPolicyViolation: "This password does not meet the application's requirements. Choose a different password.",
     showPassword: "Show password",
     hidePassword: "Hide password",
     showPasswordConfirmation: "Show password confirmation",
@@ -243,6 +242,7 @@
       "invitationCompletionUncertain": "Не удалось подтвердить настройку. Если вы уже задали пароль, попробуйте войти по электронной почте.",
       "confirmPassword": "Подтвердите пароль",
       "passwordMismatch": "Пароли не совпадают.",
+      "passwordPolicyViolation": "Этот пароль не соответствует требованиям приложения. Выберите другой пароль.",
       "showPassword": "Показать пароль",
       "hidePassword": "Скрыть пароль",
       "showPasswordConfirmation": "Показать подтверждение пароля",
@@ -297,6 +297,7 @@
       "invitationCompletionUncertain": "Настройката не можа да бъде потвърдена. Ако вече сте задали парола, опитайте да влезете с имейл.",
       "confirmPassword": "Потвърдете паролата",
       "passwordMismatch": "Паролите не съвпадат.",
+      "passwordPolicyViolation": "Паролата не отговаря на изискванията на приложението. Изберете друга парола.",
       "showPassword": "Показване на паролата",
       "hidePassword": "Скриване на паролата",
       "showPasswordConfirmation": "Показване на потвърждението на паролата",
@@ -479,7 +480,7 @@
   ]);
 
   /**
-   * @typedef {{ code?: string, status?: number }} MprUiErrorMetadata
+   * @typedef {{ code?: string, status?: number, hasPasswordPolicyMessage?: true }} MprUiErrorMetadata
    * @typedef {Error & MprUiErrorMetadata} MprUiError
    * @typedef {"apple"|"google"|"email"} AuthProviderId
    * @typedef {"current-url"|"current-origin"|string} AppleReturnTargetPolicy
@@ -6048,16 +6049,22 @@
               payload && typeof payload.error === "string"
                 ? payload.error
                 : failureCode;
-            var responseMessage = "TAuth action failed";
             if (responseCode === PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
-              responseMessage =
-                typeof payload.message === "string" && payload.message.trim().length > 0
-                  ? payload.message
-                  : PASSWORD_POLICY_VIOLATION_MESSAGE;
+              var hasPolicyMessage =
+                typeof payload.message === "string" && payload.message.trim().length > 0;
+              var policyError = createTAuthActionError(
+                responseCode,
+                hasPolicyMessage ? payload.message : AUTH_FORM_LABELS.passwordPolicyViolation,
+                response.status,
+              );
+              if (hasPolicyMessage) {
+                Object.defineProperty(policyError, "hasPasswordPolicyMessage", { value: true });
+              }
+              throw policyError;
             }
             throw createTAuthActionError(
               responseCode,
-              responseMessage,
+              "TAuth action failed",
               response.status,
             );
           }
@@ -17016,13 +17023,14 @@
 
   /**
    * @param {MprUiError|null|undefined} error
-   * @param {string} defaultMessage
+   * @param {{ failure: string, passwordPolicyViolation: string }} labels
    * @returns {string}
    */
-  function authActionFailureMessage(error, defaultMessage) {
-    return error && error.code === PASSWORD_POLICY_VIOLATION_ERROR_CODE
-      ? error.message
-      : defaultMessage;
+  function authActionFailureMessage(error, labels) {
+    if (error?.code !== PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
+      return labels.failure;
+    }
+    return error.hasPasswordPolicyMessage ? error.message : labels.passwordPolicyViolation;
   }
 
   function setAuthFormStatus(formElements, status, message, disabled) {
@@ -17228,7 +17236,7 @@
               return;
             }
             var errorCode = error?.code || "mpr-ui.password_auth.action_failed";
-            var message = authActionFailureMessage(error, authContext.labels.failure);
+            var message = authActionFailureMessage(error, authContext.labels);
             var disableForm = hostDisabled;
             if (invitationSetup) {
               invitationSetup.acceptance = null;
@@ -17498,7 +17506,7 @@
             setAuthFormStatus(
               formElements,
               "error",
-              authActionFailureMessage(error, authContext.labels.failure),
+              authActionFailureMessage(error, authContext.labels),
               hostDisabled,
             );
             accountElement.setAttribute("data-mpr-account-panel-error", errorCode);
