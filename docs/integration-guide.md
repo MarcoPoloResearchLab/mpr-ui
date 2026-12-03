@@ -328,7 +328,7 @@ What your template still owns:
 
 On initialization, it renders accessible provider controls with focus and status feedback. Google uses the official GIS popup button. The controller requests and refreshes the TAuth nonce before it renders that button. The GIS JavaScript callback receives the ID token.
 
-When TAuth returns HTTP 503 for nonce issuance, the controller retries up to three times with increasing delays and jitter. After the last attempt or a different error response, the control shows its sign-in error. The controller cancels pending retries when it disconnects or its auth configuration changes.
+When TAuth returns HTTP 503 for nonce issuance, the controller retries up to three times with increasing delays and jitter. After the last attempt or a different error response, the control shows its sign-in error. A mounted control starts another nonce request after 30 seconds. Disconnecting the control clears scheduled recovery. The controller cancels pending requests and short retry delays when it disconnects or its auth configuration changes.
 
 This flow does not use a Google redirect URI. Apple starts validated top-level TAuth navigation. Password opens one panel with sign-in and account-creation tabs on the same controller.
 

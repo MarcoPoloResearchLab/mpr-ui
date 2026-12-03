@@ -349,6 +349,7 @@
   });
   var GOOGLE_SIGNIN_TEST_ID = "google-signin";
   var GOOGLE_NONCE_REFRESH_INTERVAL_MS = 4 * 60 * 1000;
+  var GOOGLE_NONCE_RECOVERY_INTERVAL_MS = 30 * 1000;
   var GOOGLE_NONCE_RETRYABLE_STATUS = 503;
   var GOOGLE_NONCE_RETRY_DELAYS_MS = Object.freeze([250, 500, 1000]);
   var GOOGLE_NONCE_RETRY_JITTER = 0.5;
@@ -3146,6 +3147,7 @@
           ) {
             displayOptions.handleError(AUTH_PROVIDER_IDS.GOOGLE, error);
           }
+          scheduleRender(GOOGLE_NONCE_RECOVERY_INTERVAL_MS);
         },
       );
     }

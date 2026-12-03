@@ -200,7 +200,7 @@ test.describe('Standalone login button presentation', () => {
     await expect(page.getByRole('button', { name: 'Sign in with Google' })).toHaveCSS('width', `${Math.min(slotWidth, 400)}px`);
   });
 
-  test('B059: refreshes the button nonce and removes its timer on disconnect', async ({ page }) => {
+  test('B059: recovers after a nonce refresh fails and removes its timer on disconnect', async ({ page }) => {
     await page.clock.install();
     await visitLoginButtonFixture(page);
 
@@ -229,8 +229,6 @@ test.describe('Standalone login button presentation', () => {
       window.__loginButtonNonceFailure = false;
     });
     await page.clock.fastForward(30 * 1000);
-    expect(await page.evaluate(() => window.__loginButtonRequestPaths)).toHaveLength(2);
-    await loginButton.evaluate((element) => element.setAttribute('button-theme', 'filled_blue'));
     await expect.poll(() => page.evaluate(() => window.__loginButtonRequestPaths)).toEqual([
       '/auth/nonce',
       '/auth/nonce',
@@ -261,6 +259,32 @@ test.describe('Standalone login button presentation', () => {
     await expect(loginButton.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
     expect(await page.evaluate(() => window.__loginButtonRequestPaths)).toEqual(Array(5).fill('/auth/nonce'));
   });
+
+  for (const keepMounted of [true, false]) {
+    const scenario = keepMounted ? 'recovers' : 'cancels recovery on disconnect';
+    test(`Google button ${scenario} after exhausting HTTP 503 retries`, async ({ page }) => {
+      await page.clock.install();
+      await visitLoginButtonFixture(page);
+      const loginButton = page.locator('mpr-login-button#fixture-login-button');
+      const googleControl = loginButton.locator('[data-mpr-auth-action="google"]');
+      await expect(googleControl).toHaveAttribute('data-mpr-google-ready', 'true');
+      await page.evaluate(() => { window.__loginButtonNonceBusyResponses = 4; });
+      await page.clock.fastForward(4 * 60 * 1000);
+      await expect(googleControl).toHaveAttribute('aria-busy', 'true');
+      await page.clock.runFor(3000);
+      await expect(googleControl).toHaveAttribute('data-mpr-google-error', 'nonce-failed');
+      expect(await page.evaluate(() => window.__loginButtonRequestPaths)).toHaveLength(5);
+
+      if (!keepMounted) {
+        await loginButton.evaluate(element => element.remove());
+      }
+      await page.clock.fastForward(30 * 1000);
+      if (keepMounted) {
+        await expect(loginButton.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+      }
+      expect(await page.evaluate(() => window.__loginButtonRequestPaths)).toHaveLength(keepMounted ? 6 : 5);
+    });
+  }
 
   test('B059: icon-only login controls preserve their square footprint', async ({ page }) => {
     await visitLoginButtonFixture(page);
