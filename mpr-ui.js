@@ -53,7 +53,7 @@
     "resetStartPath",
     "resetCompletePath",
   ]);
-  var AUTH_CONFIG_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath", "invitationPreviewPath"]);
+  var AUTH_CONFIG_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath", "invitationPreviewPath", "resetEnabled"]);
   var AUTH_CONFIG_ACCOUNT_KEYS = Object.freeze([
     "passwordChangePath",
     "passwordLinkStartPath",
@@ -129,6 +129,10 @@
   var PASSWORD_POLICY_VIOLATION_MESSAGE =
     "This password does not meet the application's requirements. Choose a different password.";
   var INVITATION_COMPLETE_MODE = "invitation-complete";
+  var PASSWORD_RESET_START_MODE = "reset-start";
+  var PASSWORD_RESET_COMPLETE_MODE = "reset-complete";
+  var PASSWORD_RESET_DISABLED_ERROR_CODE = "mpr-ui.auth.password_reset_disabled";
+  var PASSWORD_RESET_DISABLED_MESSAGE = "Password recovery is disabled";
   var HIDE_PASSWORD_RESET_ATTRIBUTE = "hide-password-reset";
   var INVITATION_COMPLETE_PATH_REQUIRED_MESSAGE =
     "auth.password.invitationCompletePath is required for invitation completion";
@@ -488,7 +492,7 @@
    * @typedef {{ enabled: boolean }} PasswordAuthProviderConfig
    * @typedef {GoogleAuthProviderConfig|AppleAuthProviderConfig|PasswordAuthProviderConfig} AuthProviderConfig
    * @typedef {{ google: GoogleAuthProviderConfig, apple: AppleAuthProviderConfig, password: PasswordAuthProviderConfig }} AuthProviderMap
-   * @typedef {{ loginPath: string, signupPath: string, verifyEmailPath: string, resetStartPath: string, resetCompletePath: string, invitationCompletePath?: string, invitationPreviewPath?: string }} PasswordAuthPathConfig
+   * @typedef {{ loginPath: string, signupPath: string, verifyEmailPath: string, resetStartPath: string, resetCompletePath: string, invitationCompletePath?: string, invitationPreviewPath?: string, resetEnabled?: boolean }} PasswordAuthPathConfig
    * @typedef {{ passwordChangePath: string, passwordLinkStartPath: string, passwordLinkVerifyPath: string, googleLinkPath: string, unlinkPath: string, disablePath: string }} AccountAuthPathConfig
    * @typedef {"login"|"signup"|"verify-email"|"reset-start"|"reset-complete"|"invitation-complete"} PasswordAuthAction
    * @typedef {"password-change"|"password-link-start"|"password-link-verify"|"google-link"|"unlink"|"disable"} AccountAuthAction
@@ -868,7 +872,9 @@
     });
     optionalKeys.forEach(function normalizeOptionalPath(pathKey) {
       if (Object.prototype.hasOwnProperty.call(pathConfig, pathKey)) {
-        normalizedPaths[pathKey] = normalizeAuthNavigationPath(pathConfig, pathKey, scope);
+        normalizedPaths[pathKey] = pathKey === "resetEnabled"
+          ? requireAuthConfigBoolean(pathConfig, pathKey, scope)
+          : normalizeAuthNavigationPath(pathConfig, pathKey, scope);
       }
     });
     return Object.freeze(normalizedPaths);
@@ -6130,6 +6136,9 @@
             "Password authentication is not configured",
           ),
         );
+      }
+      if ((action === PASSWORD_RESET_START_MODE || action === PASSWORD_RESET_COMPLETE_MODE) && options.password.resetEnabled === false) {
+        return Promise.reject(createAuthComponentError(PASSWORD_RESET_DISABLED_ERROR_CODE, PASSWORD_RESET_DISABLED_MESSAGE));
       }
       var actionDefinitions = {
         login: {
@@ -16870,6 +16879,7 @@
 
   var challengeTokenForms = new WeakMap();
   var invitationSetups = new WeakMap();
+  var passwordResetSetups = new WeakMap();
 
   function validateChallengeFragmentParameter(parameterName) {
     if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(parameterName)) {
@@ -16884,14 +16894,14 @@
     var documentObject = hostElement.ownerDocument || global.document;
     var windowObject = documentObject && documentObject.defaultView;
     if (!windowObject || !windowObject.location) {
-      return "";
+      return null;
     }
     var fragmentValues = new URLSearchParams(
       String(windowObject.location.hash || "").replace(/^#/, ""),
     );
     var challengeToken = fragmentValues.get(parameterName);
-    if (!challengeToken) {
-      return "";
+    if (challengeToken === null) {
+      return null;
     }
     fragmentValues.delete(parameterName);
     var nextURL = new URL(windowObject.location.href);
@@ -16902,6 +16912,43 @@
       nextURL.href,
     );
     return challengeToken;
+  }
+
+  function clearPasswordResetSetup(hostElement) {
+    var setup = passwordResetSetups.get(hostElement);
+    if (setup) {
+      setup.controller.host.removeEventListener(AUTH_OPTIONS_CHANGE_EVENT, setup.optionsChanged);
+      setup.token = "";
+      setup.completion = null;
+      passwordResetSetups.delete(hostElement);
+    }
+  }
+
+  function resolvePasswordResetSetup(hostElement, controller) {
+    var parameterName = hostElement.getAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE);
+    validateChallengeFragmentParameter(parameterName);
+    var context = JSON.stringify([
+      hostElement.getAttribute(AUTH_COMPONENT_TARGET_ATTRIBUTE),
+      hostElement.getAttribute(AUTH_CONFIG_ATTRIBUTE),
+      parameterName,
+    ]);
+    var previousSetup = passwordResetSetups.get(hostElement);
+    var challengeToken = takeChallengeTokenFragment(hostElement, parameterName);
+    if (challengeToken === null && previousSetup?.context === context && previousSetup.controller === controller) {
+      return previousSetup;
+    }
+    clearPasswordResetSetup(hostElement);
+    if (!challengeToken) {
+      return null;
+    }
+    var optionsChanged = function clearResetForChangedAuthContext() {
+      clearPasswordResetSetup(hostElement);
+      hostElement.update();
+    };
+    var setup = { context: context, controller: controller, token: challengeToken, completion: null, optionsChanged: optionsChanged };
+    passwordResetSetups.set(hostElement, setup);
+    controller.host.addEventListener(AUTH_OPTIONS_CHANGE_EVENT, optionsChanged);
+    return setup;
   }
 
   function applyChallengeTokenFragment(hostElement, inputs, formLocale) {
@@ -17088,6 +17135,7 @@
           this.__passwordAttempt += 1;
           challengeTokenForms.delete(this);
           clearInvitationSetup(this);
+          clearPasswordResetSetup(this);
           if (this.__passwordNavigationCleanup) {
             this.__passwordNavigationCleanup();
             this.__passwordNavigationCleanup = null;
@@ -17133,8 +17181,12 @@
           clearNodeContents(this);
           var mode = this.getAttribute(PASSWORD_AUTH_MODE_ATTRIBUTE);
           var completingInvitation = mode === INVITATION_COMPLETE_MODE;
+          var completingLinkedReset = mode === PASSWORD_RESET_COMPLETE_MODE && this.hasAttribute(CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE);
           if (!completingInvitation) {
             clearInvitationSetup(this);
+          }
+          if (!completingLinkedReset) {
+            clearPasswordResetSetup(this);
           }
           if (PASSWORD_AUTH_MODES.indexOf(mode) === -1) {
             renderAuthComponentError(
@@ -17150,6 +17202,9 @@
           var authContext;
           try {
             authContext = requireAuthComponentOptions(this, "password");
+            if ((mode === PASSWORD_RESET_START_MODE || mode === PASSWORD_RESET_COMPLETE_MODE) && authContext.options.password.resetEnabled === false) {
+              throw createAuthComponentError(PASSWORD_RESET_DISABLED_ERROR_CODE, PASSWORD_RESET_DISABLED_MESSAGE);
+            }
             if (mode === INVITATION_COMPLETE_MODE && !authContext.options.password.invitationCompletePath) {
               throw createAuthConfigError(
                 AUTH_CONFIG_ERROR_CODES.VALUE_REQUIRED,
@@ -17158,24 +17213,32 @@
             }
           } catch (error) {
             clearInvitationSetup(this);
+            clearPasswordResetSetup(this);
             renderAuthComponentError(this, "data-mpr-password-auth-error", error);
             return;
           }
           var documentObject = this.ownerDocument || global.document;
           ensureAuthFormStyles(documentObject);
           var definition = authContext.definitions.password[mode];
+          if (completingLinkedReset) {
+            definition = Object.assign({}, definition, { fields: definition.fields.filter(function omitResetTokenField(field) { return field.key !== "token"; }) });
+          }
           var hostDisabled = this.hasAttribute("disabled");
           var formElements = createAuthForm(documentObject, definition, hostDisabled);
           formElements.form.lang = authContext.locale;
           var invitationSetup = null;
+          var passwordResetSetup = null;
           try {
             if (completingInvitation) {
               invitationSetup = resolveInvitationSetup(this, authContext.controller);
+            } else if (completingLinkedReset) {
+              passwordResetSetup = resolvePasswordResetSetup(this, authContext.controller);
             } else {
               applyChallengeTokenFragment(this, formElements.inputs, authContext.locale);
             }
           } catch (error) {
             clearInvitationSetup(this);
+            clearPasswordResetSetup(this);
             renderAuthComponentError(this, "data-mpr-password-auth-error", error);
             return;
           }
@@ -17186,14 +17249,14 @@
             "reset-complete": { mode: "reset-start", label: authContext.labels.newResetLink },
           }[mode];
           var navigationButton = null;
-          var hideResetNavigation = mode === "login" && this.hasAttribute(HIDE_PASSWORD_RESET_ATTRIBUTE);
+          var hideResetNavigation = mode === "login" && (this.hasAttribute(HIDE_PASSWORD_RESET_ATTRIBUTE) || authContext.options.password.resetEnabled === false);
           if (navigationDefinition && !hideResetNavigation) {
             navigationButton = documentObject.createElement("button");
             navigationButton.type = "button";
             navigationButton.className = "mpr-auth-form__navigation";
             navigationButton.textContent = navigationDefinition.label;
             navigationButton.disabled = hostDisabled;
-            navigationButton.hidden = mode === "reset-complete";
+            navigationButton.hidden = mode === PASSWORD_RESET_COMPLETE_MODE && (!completingLinkedReset || Boolean(passwordResetSetup));
             function handlePasswordNavigation() {
               passwordElement.__navigatePasswordAuth(navigationDefinition.mode);
             }
@@ -17209,6 +17272,7 @@
               return;
             }
             clearInvitationSetup(passwordElement);
+            clearPasswordResetSetup(passwordElement);
             setAuthFormStatus(
               formElements,
               "success",
@@ -17240,6 +17304,13 @@
                 message = authContext.labels.invitationCompletionUncertain;
               }
             }
+            if (passwordResetSetup) {
+              passwordResetSetup.completion = null;
+              if (["invalid_challenge", "challenge_invalid", "challenge_expired", "user_not_allowed", "account_not_active", "account_disabled"].includes(errorCode)) {
+                clearPasswordResetSetup(passwordElement);
+                disableForm = true;
+              }
+            }
             setAuthFormStatus(formElements, "error", message, disableForm);
             if (navigationButton) {
               navigationButton.disabled = hostDisabled;
@@ -17264,6 +17335,9 @@
               return;
             }
             var request = readAuthFormRequest(definition, formElements.inputs);
+            if (passwordResetSetup) {
+              request.token = passwordResetSetup.token;
+            }
             if (invitationSetup) {
               if (request.password !== request.password_confirmation) {
                 confirmPassword.setAttribute("aria-invalid", "true");
@@ -17297,6 +17371,9 @@
             if (invitationSetup) {
               invitationSetup.acceptance = result;
             }
+            if (passwordResetSetup) {
+              passwordResetSetup.completion = result;
+            }
             result.then(handlePasswordSuccess, handlePasswordFailure);
           };
           formElements.form.addEventListener("submit", this.__passwordSubmitHandler);
@@ -17304,7 +17381,14 @@
           this.removeAttribute("data-mpr-password-auth-error");
           this.setAttribute("data-mpr-password-auth-status", "ready");
           this.appendChild(formElements.form);
-          if (completingInvitation && !invitationSetup) {
+          if (completingLinkedReset && !passwordResetSetup) {
+            setAuthFormStatus(formElements, "error", authContext.labels.failure, true);
+            this.setAttribute("data-mpr-password-auth-status", "error");
+          } else if (passwordResetSetup?.completion) {
+            setAuthFormStatus(formElements, "loading", authContext.labels.loading, true);
+            this.setAttribute("data-mpr-password-auth-status", "loading");
+            passwordResetSetup.completion.then(handlePasswordSuccess, handlePasswordFailure);
+          } else if (completingInvitation && !invitationSetup) {
             setAuthFormStatus(formElements, "error", authContext.labels.invitationLinkRequired, true);
             this.setAttribute("data-mpr-password-auth-status", "error");
           } else if (invitationSetup?.acceptance) {

@@ -342,6 +342,29 @@ test('invitation paths are optional and validate configured navigation paths', a
   }
 });
 
+test('password recovery capability is optional and strictly boolean', async () => {
+  for (const resetEnabled of [undefined, false, true, null, 'true', 0]) {
+    resetEnvironment();
+    const config = createBaseConfig();
+    const auth = config.environments[0].auth;
+    auth.providers.password = { enabled: true };
+    auth.password = {
+      loginPath: '/auth/password/login', signupPath: '/auth/password/signup', verifyEmailPath: '/auth/password/verify-email',
+      resetStartPath: '/auth/password/reset/start', resetCompletePath: '/auth/password/reset/complete',
+    };
+    if (resetEnabled !== undefined) auth.password.resetEnabled = resetEnabled;
+    setupYamlEnvironment(config);
+    const namespace = loadNamespace();
+    if (resetEnabled === undefined || typeof resetEnabled === 'boolean') {
+      const normalized = await namespace.loadYamlConfig();
+      assert.equal(normalized.auth.password.resetEnabled, resetEnabled);
+      assert.equal(Object.hasOwn(normalized.auth.password, 'resetEnabled'), resetEnabled !== undefined);
+    } else {
+      await assert.rejects(namespace.loadYamlConfig(), /auth\.password\.resetEnabled/);
+    }
+  }
+});
+
 test('F007: loadYamlConfig validates explicit password and account endpoint sections', async () => {
   resetEnvironment();
   const configPayload = createBaseConfig();

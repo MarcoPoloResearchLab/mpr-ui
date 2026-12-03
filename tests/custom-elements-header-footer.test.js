@@ -6576,6 +6576,27 @@ test('invitation config rejects invalid explicit paths at the runtime boundary',
   }
 });
 
+test('password recovery capability rejects non-booleans and disables shared reset actions', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  for (const resetEnabled of [null, 'true', 0]) {
+    const config = createPasswordAccountAuthConfig();
+    config.password.resetEnabled = resetEnabled;
+    assert.throws(() => library.createAuthOptions(config), /auth\.password\.resetEnabled/);
+  }
+  const config = createPasswordAccountAuthConfig();
+  config.password.resetEnabled = false;
+  assert.equal(library.createAuthOptions(config).password.resetEnabled, false);
+  const requests = [];
+  global.fetch = async function unexpectedRequest(url) { requests.push(url); throw new Error('unexpected reset'); };
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  for (const action of ['reset-start', 'reset-complete']) {
+    await assert.rejects(controller.performPasswordAction(action, { email: 'reader@example.test', token: 'reset-secret', password: 'new secret' }), { code: 'mpr-ui.auth.password_reset_disabled' });
+  }
+  assert.deepEqual(requests, []);
+  controller.destroy();
+});
+
 
 test('invitation completion requires both token and password before contacting TAuth', async () => {
   resetEnvironment();
