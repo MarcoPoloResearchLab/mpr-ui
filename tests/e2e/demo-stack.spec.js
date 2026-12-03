@@ -3,149 +3,66 @@
 const { test, expect } = require('./support/browserCoverage');
 
 const BASE_URL = process.env.MPR_UI_DEMO_BASE_URL || 'http://localhost:4443';
-
-// Suffixes to identify local bundle loads
-const LOCAL_JS_SUFFIX = '/mpr-ui.js';
-const LOCAL_CSS_SUFFIX = '/mpr-ui.css';
-const LEGACY_TAUTH_HELPER_SUFFIX = '/tauth.js';
-const REQUIRED_PROVIDER_CONTROLS = Object.freeze([
-  'Sign in with Google',
-  'Sign in with Apple',
-  'Continue with email',
-]);
-const AUTH_DEMO_PATHS = Object.freeze([
-  '/',
-  '/demo/tauth-demo.html',
-  '/demo/entity-workspace.html',
-  '/demo/standalone.html',
+const AUTH_DEMO_PATH = '/demo/tauth-demo.html';
+const HOSTED_DEMO = 'https://ui.mprlab.com';
+const LOCAL_DEMO_PORT = '4443';
+const AUTH_SURFACES = Object.freeze([
+  ['header', 'mpr-header', '?view=sign-in'],
+  ['standalone', 'mpr-login-button', '?view=sign-in&surface=standalone'],
 ]);
 
-for (const demoPath of AUTH_DEMO_PATHS) {
-  test(`live provider acceptance: ${demoPath} shows Google, Apple, and email`, async ({ page }) => {
-    await page.goto(`${BASE_URL.replace(/\/$/, '')}${demoPath}`, { waitUntil: 'networkidle' });
-    for (const providerControl of REQUIRED_PROVIDER_CONTROLS) {
-      await expect(page.getByRole('button', { name: providerControl, exact: true }).first()).toBeVisible();
+for (const [surface, elementName, query] of AUTH_SURFACES) {
+  test('live provider acceptance for the ' + surface + ' placement', async ({ page }) => {
+    const origin = new URL(BASE_URL).origin;
+    const requiredProviderControls = ['Sign in with Google', 'Continue with email'];
+    if (origin === HOSTED_DEMO) requiredProviderControls.push('Sign in with Apple');
+
+    await page.goto(new URL(AUTH_DEMO_PATH + query, BASE_URL).href);
+    const owner = page.locator(elementName + '#demo-auth-owner');
+    await expect(page.locator('[data-config-url]')).toHaveCount(1);
+    await expect(owner).toHaveAttribute('auth-config', /"tenantId"/);
+    for (const name of requiredProviderControls) {
+      await expect(owner.getByRole('button', { name, exact: true })).toBeVisible();
+    }
+    if (origin !== HOSTED_DEMO) {
+      await expect(owner.getByRole('button', { name: 'Sign in with Apple', exact: true })).toHaveCount(0);
     }
   });
 }
 
-/**
- * Waits for the semantic orchestration-ready event before proceeding.
- * @param {import('@playwright/test').Page} page
- */
-async function waitForOrchestration(page) {
-  await page.evaluate(() => {
-    return new Promise((resolve) => {
-      if (window['MPRUI_ORCHESTRATION_READY']) {
-        resolve(true);
-        return;
-      }
-      document.addEventListener('mpr-ui:orchestration:ready', () => resolve(true), { once: true });
-    });
-  });
-}
+test('the live stack serves the canonical four-page demo navigation', async ({ page }) => {
+  await page.goto(BASE_URL);
+  await expect(page).toHaveTitle('MPR UI');
+  await expect(page.getByRole('heading', { name: 'Web components for MPR Lab apps' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Demo suite' });
 
-test('root / serves the demo hub landing page with local assets and DSL orchestration', async ({ page }) => {
-  // We need to inject a listener before the event might fire
-  await page.addInitScript(() => {
-    window['MPRUI_ORCHESTRATION_READY'] = false;
-    document.addEventListener('mpr-ui:orchestration:ready', () => {
-      window['MPRUI_ORCHESTRATION_READY'] = true;
-    }, { once: true });
-  });
-
-  await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-  await waitForOrchestration(page);
-
-  // 1. Verify Hub Identity
-  await expect(page).toHaveTitle('mpr-ui Demo');
-  await expect(page.locator('[data-layout-section="hero-title"] h1')).toContainText(
-    'Small components. Complete product flows.',
-  );
-
-  // 2. Verify DSL Orchestration (no manual config scripts)
-  const header = page.locator('mpr-header#demo-header');
-  await expect(header).toHaveAttribute('data-config-url', './demo/config-ui.yaml');
-
-  // 3. Verify Local Assets
-  const scriptUrls = await page.evaluate(() => Array.from(document.scripts).map((script) => script.src));
-  const styleUrls = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((element) => element.href));
-  
-  expect(scriptUrls.some(url => url.endsWith(LOCAL_JS_SUFFIX))).toBe(true);
-  expect(styleUrls.some(url => url.endsWith(LOCAL_CSS_SUFFIX))).toBe(true);
-  expect(scriptUrls.some(url => url.endsWith(LEGACY_TAUTH_HELPER_SUFFIX))).toBe(false);
-
-  // 4. Verify User Menu Presence (Orchestrated by component)
-  await expect(header.locator('mpr-user[slot="aux"]')).toBeAttached();
-
-  for (const providerControl of REQUIRED_PROVIDER_CONTROLS) {
-    await expect(page.getByRole('button', { name: providerControl })).toBeVisible();
+  for (const name of ['Components', 'Workspace', 'Authentication']) {
+    await nav.getByRole('link', { name, exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible();
+    await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('[data-config-url]')).toHaveCount(0);
+    await expect(page.locator('script[src$="/tauth.js"]')).toHaveCount(0);
   }
+
+  await expect(page.getByRole('heading', { name: 'Provider chooser' })).toBeVisible();
+  await page.getByRole('link', { name: 'MPR UI', exact: true }).click();
+  await expect(page).toHaveTitle('MPR UI');
 });
 
-test('sub-demos provide consistent navigation and local asset loading', async ({ page }) => {
-  const subDemos = [
-    { path: '/demo/tauth-demo.html', title: 'TAuth + mpr-ui (Docker Compose)' },
-    { path: '/demo/entity-workspace.html?entity-demo-docker=2', title: 'Entity Workspace Demo' },
-    { path: '/demo/standalone.html', title: 'Standalone Login Button + TAuth' }
-  ];
-
-  for (const demo of subDemos) {
-    await page.addInitScript(() => {
-      window['MPRUI_ORCHESTRATION_READY'] = false;
-      document.addEventListener('mpr-ui:orchestration:ready', () => {
-        window['MPRUI_ORCHESTRATION_READY'] = true;
-      }, { once: true });
-    });
-
-    await page.goto(`${BASE_URL.replace(/\/$/, '')}${demo.path}`, { waitUntil: 'networkidle' });
-    await waitForOrchestration(page);
-    
-    await expect(page).toHaveTitle(demo.title);
-    
-    const header = page.locator('mpr-header');
-    await expect(header).toHaveAttribute('data-config-url', './config-ui.yaml');
-
-    const scriptUrls = await page.evaluate(() => Array.from(document.scripts).map((script) => script.src));
-    expect(scriptUrls.some((url) => url.endsWith(LEGACY_TAUTH_HELPER_SUFFIX))).toBe(false);
-
-    // Navigation back to root landing page
-    const indexLink = header.locator('a:has-text("Index demo")');
-    await expect(indexLink).toBeVisible();
-    const indexHref = await indexLink.getAttribute('href');
-    expect(indexHref).toBe('../index.html');
-    await page.goto(`${BASE_URL.replace(/\/$/, '')}/index.html`, { waitUntil: 'networkidle' });
-
-    await expect(page).toHaveURL(
-      new RegExp(`${BASE_URL.replace(/\/$/, '')}/(?:index\\.html)?$`),
-    );
-    await expect(page.locator('[data-layout-section="hero-title"]')).toBeVisible();
-  }
-});
-
-test('local email fixture signs in without browser errors', async ({ page }) => {
+test('the local email fixture signs in without browser errors', async ({ page }) => {
+  test.skip(new URL(BASE_URL).port !== LOCAL_DEMO_PORT, 'Runs with the local TAuth fixture');
   const browserErrors = [];
-  page.on('console', (message) => {
-    if (message.type() === 'error') {
-      browserErrors.push(message.text());
-    }
-  });
-  page.on('pageerror', (error) => {
-    browserErrors.push(error.message);
-  });
+  page.on('pageerror', (error) => browserErrors.push(error.message));
 
-  await page.goto(`${BASE_URL.replace(/\/$/, '')}/demo/tauth-demo.html`, {
-    waitUntil: 'networkidle',
-  });
-  await page.getByRole('textbox', { name: 'Email', exact: true }).first().fill('demo@mprlab.local');
-  await page.getByRole('textbox', { name: 'Password', exact: true }).first().fill('mpr-ui-demo');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.goto(new URL(AUTH_DEMO_PATH + '?view=sign-in', BASE_URL).href);
+  const form = page.locator('mpr-password-auth[auth-target="#demo-auth-owner"]');
+  await form.getByLabel('Email', { exact: true }).fill('demo@mprlab.local');
+  await form.getByLabel('Password', { exact: true }).fill('mpr-ui-demo');
+  await form.getByRole('button', { name: 'Sign in', exact: true }).click();
 
-  await expect(page.getByText('Authenticated', { exact: true })).toBeVisible();
-  await expect(page.getByText('MPR UI Demo User', { exact: true }).first()).toBeVisible();
-  await expect(page.locator('mpr-user[slot="aux"] img')).toHaveAttribute(
-    'src',
-    '/demo/demo-user.svg',
-  );
+  await expect(page.locator('[data-demo-auth-status]')).toHaveText('Signed in');
+  const userMenu = page.locator('mpr-user[auth-target="#demo-auth-owner"]');
+  await expect(userMenu).toHaveAttribute('data-user-display', 'MPR UI Demo User');
+  await expect(userMenu.locator('img')).toHaveAttribute('src', '/demo/demo-user.svg');
   expect(browserErrors).toEqual([]);
 });

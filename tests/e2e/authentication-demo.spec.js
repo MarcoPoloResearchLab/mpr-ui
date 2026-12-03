@@ -1,0 +1,254 @@
+// @ts-check
+
+const { extname, join } = require('node:path');
+const { test, expect } = require('./support/browserCoverage');
+const { googleIdentityStub } = require('./support/fixturePage');
+
+const DEMO_ORIGIN = 'https://ui.mprlab.com';
+const AUTH_ORIGIN = 'https://tauth-api.mprlab.com';
+const AUTH_PATH = '/demo/tauth-demo.html';
+const AUTH_URL = DEMO_ORIGIN + AUTH_PATH;
+const PARSER_URL = 'https://cdn.jsdelivr.net/npm/js-yaml@5.4.1/dist/browser/js-yaml.umd.min.js';
+const GOOGLE_URL = 'https://accounts.google.com/gsi/client';
+const REPOSITORY_ROOT = join(__dirname, '../..');
+const JS_TYPE = 'text/javascript';
+const SOURCE_TYPES = { '.html': 'text/html', '.js': JS_TYPE, '.css': 'text/css', '.yaml': 'text/yaml' };
+const AUTH_ASSETS = new Set([
+  '/demo/tauth-demo.html',
+  '/demo/tauth-demo.css',
+  '/demo/tauth-demo.js',
+  '/demo/demo.css',
+  '/demo/demo.js',
+  '/demo/constants.js',
+  '/demo/auth-constants.js',
+  '/demo/auth-provider-chooser.js',
+  '/demo/status-panel.js',
+  '/demo/tauth-settings-modal.js',
+  '/demo/config-ui.yaml',
+  '/mpr-ui.js',
+  '/mpr-ui.css',
+  '/mpr-ui-config.js',
+]);
+const FIXTURE_PROFILE = Object.freeze({
+  user_id: 'fixture-user',
+  user_email: 'fixture@example.test',
+  display: 'Fixture Account',
+});
+const AUTHENTICATING_POSTS = new Set([
+  '/auth/password/login',
+  '/auth/password/verify-email',
+  '/auth/password/reset/complete',
+  '/auth/account/password/link/verify',
+]);
+
+/**
+ * Serves the real demo assets under the selected origin and substitutes only
+ * the TAuth HTTP boundary and provider dependencies.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} [origin]
+ */
+async function stubAuthDemo(page, origin = DEMO_ORIGIN) {
+  let authenticated = false;
+  /** @type {Array<{path: string, body: unknown}>} */
+  const authRequests = [];
+
+  await page.route('**/*', (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.href === PARSER_URL) {
+      return route.fulfill({
+        path: join(REPOSITORY_ROOT, 'node_modules/js-yaml/dist/browser/js-yaml.umd.min.js'),
+        contentType: JS_TYPE,
+      });
+    }
+    if (url.href === GOOGLE_URL) {
+      return route.fulfill({ body: googleIdentityStub, contentType: JS_TYPE });
+    }
+    if (url.origin === origin && AUTH_ASSETS.has(url.pathname)) {
+      return route.fulfill({
+        path: join(REPOSITORY_ROOT, url.pathname.slice(1)),
+        contentType: SOURCE_TYPES[extname(url.pathname)],
+      });
+    }
+    if (url.origin !== AUTH_ORIGIN) return route.abort();
+
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-headers': 'content-type,x-requested-with,x-tauth-tenant',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+
+    authRequests.push({ path: url.pathname, body: request.postDataJSON() });
+    if (AUTHENTICATING_POSTS.has(url.pathname)) {
+      authenticated = true;
+      return route.fulfill({ json: FIXTURE_PROFILE, headers });
+    }
+    switch (url.pathname) {
+      case '/auth/nonce':
+        return route.fulfill({ json: { nonce: 'fixture-demo-nonce' }, headers });
+      case '/auth/session':
+        return authenticated
+          ? route.fulfill({ json: FIXTURE_PROFILE, headers })
+          : route.fulfill({ status: 204, headers });
+      case '/auth/logout':
+        authenticated = false;
+        return route.fulfill({ status: 204, headers });
+      case '/auth/account/password/change':
+        return route.fulfill({ status: 400, headers, json: { message: 'Fixture rejected the password change' } });
+      default:
+        return route.fulfill({ status: 404, headers });
+    }
+  });
+
+  return authRequests;
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {string} url
+ */
+async function visitAuthDemo(page, url) {
+  await page.goto(url);
+  const navigation = page.getByRole('navigation', { name: 'Demo suite' });
+  await expect(navigation.getByRole('link', { name: 'Authentication', exact: true }))
+    .toHaveAttribute('aria-current', 'page');
+}
+
+for (const [port, view] of [['4178', 'sign-in'], ['4179', 'account']]) {
+  test('authentication remains a static preview on port ' + port, async ({ page }) => {
+    const origin = 'http://127.0.0.1:' + port;
+    await stubAuthDemo(page, origin);
+    const requestedPaths = [];
+    page.on('request', (request) => requestedPaths.push(new URL(request.url()).pathname));
+
+    await visitAuthDemo(page, origin + AUTH_PATH + '?view=' + view);
+    await expect(page.getByText('Static preview', { exact: true })).toBeVisible();
+    await expect(page.locator('[data-config-url]')).toHaveCount(0);
+    expect(requestedPaths).not.toContain('/mpr-ui-config.js');
+    expect(requestedPaths).not.toContain('/demo/config-ui.yaml');
+    expect(requestedPaths.some((path) => path.startsWith('/auth/'))).toBe(false);
+  });
+}
+
+test('a failed live bootstrap replaces the pending session view', async ({ page }) => {
+  await stubAuthDemo(page);
+  await page.route(DEMO_ORIGIN + '/mpr-ui-config.js', (route) => route.abort());
+
+  await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+  await expect(page.getByRole('alert')).toHaveText('The authentication example failed to load.');
+  await expect(page.locator('[data-auth-live]')).toBeHidden();
+});
+
+const PASSWORD_CHALLENGES = [
+  {
+    action: 'verify-email',
+    endpoint: '/auth/password/verify-email',
+    submitLabel: 'Verify email',
+    payload: { token: 'fixture-verify-email' },
+  },
+  {
+    action: 'reset-complete',
+    endpoint: '/auth/password/reset/complete',
+    submitLabel: 'Reset password',
+    payload: { token: 'fixture-reset-complete', password: 'Synthetic-Replacement-1' },
+  },
+];
+
+for (const challenge of PASSWORD_CHALLENGES) {
+  test('email challenge selects and submits the ' + challenge.action + ' form', async ({ page }) => {
+    const authRequests = await stubAuthDemo(page);
+    const challengeUrl = AUTH_URL + '?auth_action=' + challenge.action;
+    await visitAuthDemo(page, challengeUrl + '#token=' + challenge.payload.token);
+
+    const form = page.locator('mpr-password-auth[mode="' + challenge.action + '"]');
+    await expect(page.locator('[data-auth-flow]')).toHaveValue(challenge.action);
+    await expect(page).toHaveURL(challengeUrl);
+    expect(authRequests.some((request) => request.path === challenge.endpoint)).toBe(false);
+    if (challenge.payload.password) {
+      await form.getByLabel('New password', { exact: true }).fill(challenge.payload.password);
+    }
+    await form.getByRole('button', { name: challenge.submitLabel, exact: true }).click();
+    await expect.poll(() => authRequests.find((request) => request.path === challenge.endpoint)?.body)
+      .toEqual(challenge.payload);
+    await expect(page.locator('[data-demo-auth-status]')).toHaveText('Signed in');
+  });
+}
+
+test('standalone keeps a pending account challenge through sign-in and preserves placement through logout', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const authRequests = await stubAuthDemo(page);
+  const challengeUrl = AUTH_URL + '?auth_action=password-link-verify&surface=standalone';
+  const token = 'fixture-link-token';
+  await visitAuthDemo(page, challengeUrl + '#token=' + token);
+
+  const status = page.locator('[data-demo-auth-status]');
+  const flowPicker = page.locator('[data-auth-flow]');
+  const owner = page.locator('mpr-login-button#demo-auth-owner');
+  const account = page.locator('mpr-account-panel[action="password-link-verify"]');
+  const linkGuidance = page.getByText('After Apple sign-in, follow the original verification link again.');
+  await expect(flowPicker).toHaveValue('password-link-verify');
+  await expect(account).toHaveAttribute('data-mpr-account-panel-status', 'unauthenticated');
+  await expect(linkGuidance).toBeVisible();
+  await expect(page).toHaveURL(challengeUrl + '#token=' + token);
+
+  await owner.getByRole('button', { name: 'Continue with email', exact: true }).click();
+  const login = owner.locator('mpr-password-auth[mode="login"]');
+  await login.getByLabel('Email', { exact: true }).fill(FIXTURE_PROFILE.user_email);
+  await login.getByLabel('Password', { exact: true }).fill('Synthetic-Original-1');
+  await login.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(status).toHaveText('Signed in');
+  await expect(linkGuidance).toBeHidden();
+
+  await expect(page).toHaveURL(challengeUrl);
+  await account.getByRole('button', { name: 'Link password', exact: true }).click();
+  await expect.poll(() => authRequests.find((request) => request.path === '/auth/account/password/link/verify')?.body)
+    .toEqual({ token });
+
+  await visitAuthDemo(page, AUTH_URL + '?view=account&surface=standalone');
+  await expect(status).toHaveText('Signed in');
+  expect(authRequests.some((request) => request.path === '/auth/session')).toBe(true);
+  const passwordChange = page.locator('mpr-account-panel[action="password-change"]');
+  await passwordChange.getByLabel('Current password', { exact: true }).fill('Synthetic-Original-1');
+  await passwordChange.getByLabel('New password', { exact: true }).fill('Synthetic-Replacement-1');
+  await passwordChange.getByRole('button', { name: 'Change password', exact: true }).click();
+  await expect(passwordChange).toHaveAttribute('data-mpr-account-panel-status', 'error');
+  await expect(owner).toHaveAttribute('data-mpr-auth-status', 'authenticated');
+  await expect(status).toHaveText('Signed in');
+
+  await flowPicker.selectOption('unlink');
+  const unlink = page.locator('mpr-account-panel[action="unlink"]');
+  await expect(unlink).toBeAttached();
+  await expect(unlink).not.toHaveAttribute('identities', /.+/);
+  await expect(unlink.locator('option')).toHaveCount(0);
+  await expect(unlink.getByRole('button', { name: 'Remove identity' })).toHaveCount(0);
+  await expect(page.getByText('The host application must supply the linked sign-in methods available for removal.')).toBeVisible();
+  expect(authRequests.some((request) => request.path === '/auth/account/unlink')).toBe(false);
+
+  const userMenuTrigger = page.locator('mpr-user [data-mpr-user="trigger"]');
+  await userMenuTrigger.click();
+  await page.getByRole('menuitem', { name: 'Settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await userMenuTrigger.click();
+  await page.locator('mpr-user [data-mpr-user="logout"]').click();
+  await expect(page).toHaveURL(AUTH_URL + '?view=sign-in&surface=standalone');
+  await expect(status).toHaveText('Signed out');
+  await expect(owner).toHaveCount(1);
+  await expect(flowPicker).toHaveValue('login');
+  expect(authRequests.filter((request) => request.path === '/auth/logout')).toHaveLength(1);
+
+  const appleReturnUrl = await owner.evaluate(async (element) => {
+    const providerAction = await window['MPRUI'].testing.prepareRedirectProvider(element, 'apple');
+    return new URL(providerAction.url).searchParams.get('return_to');
+  });
+  expect(appleReturnUrl).toBe(AUTH_URL + '?view=sign-in&surface=standalone');
+
+  await page.locator('mpr-password-auth').getByRole('button', { name: 'Forgot password?' }).click();
+  await expect(flowPicker).toHaveValue('reset-start');
+  await flowPicker.selectOption('signup');
+  await expect(page.locator('mpr-password-auth[mode="signup"]').getByRole('button', { name: 'Create account' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

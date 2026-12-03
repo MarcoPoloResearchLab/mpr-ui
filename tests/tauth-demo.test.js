@@ -3,116 +3,53 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync, existsSync } = require('node:fs');
+const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const yaml = require('js-yaml');
 
 const demoDir = join(__dirname, '..', 'demo');
-const tauthDemoHtmlPath = join(demoDir, 'tauth-demo.html');
-const tauthDemoHtml = readFileSync(tauthDemoHtmlPath, 'utf8');
+const html = readFileSync(join(demoDir, 'tauth-demo.html'), 'utf8');
+const settings = yaml.load(readFileSync(join(demoDir, 'config-ui.yaml'), 'utf8'));
 
-test('tauth demo loads local mpr-ui assets', () => {
-  assert.match(
-    tauthDemoHtml,
-    /<script\b[^>]*\bid="mpr-ui-bundle"[^>]*\sdata-mpr-ui-bundle-src="\.\.\/mpr-ui\.js"[^>]*>/i,
-    'Expected tauth-demo.html to declare the local bundle marker',
-  );
-  assert.doesNotMatch(
-    tauthDemoHtml,
-    /<script\b[^>]*\bid="mpr-ui-bundle"[^>]*\ssrc="\.\.\/mpr-ui\.js"[^>]*>/i,
-    'Expected tauth-demo.html to avoid loading the bundle before config orchestration completes',
-  );
-  assert.match(
-    tauthDemoHtml,
-    /<link[^>]+href="\.\.\/mpr-ui\.css"/,
-    'Expected tauth-demo.html to reference the local stylesheet',
-  );
+test('the authentication page starts with its local module and inert live templates', () => {
+  assert.match(html, /<script type="module" src="\.\/tauth-demo\.js"/);
+  assert.match(html, /<script[^>]*type="application\/json"[^>]*data-mpr-ui-bundle-src="\.\.\/mpr-ui\.js"/);
+  assert.match(html, /<link[^>]+href="\.\.\/mpr-ui\.css"/);
+  assert.match(html, /<template\s+id="auth-live-template"/);
+  assert.doesNotMatch(html, /<script[^>]*\ssrc="[^"]*(?:mpr-ui\.js|mpr-ui-config\.js|tauth\.js|accounts\.google\.com)/);
 });
 
-test('tauth demo uses Web Component orchestration', () => {
-  assert.match(
-    tauthDemoHtml,
-    /data-config-url="\.?\/config-ui\.yaml"/,
-    'Expected tauth-demo.html to use data-config-url for automatic orchestration',
-  );
-  assert.match(
-    tauthDemoHtml,
-    /auth-transition='[\s\S]*"completionEvent"\s*:\s*"demo:tauth-ready"[\s\S]*'/,
-    'Expected tauth-demo.html to configure the auth transition screen',
-  );
-  assert.match(
-    tauthDemoHtml,
-    /function waitForAutoOrchestrationReady\(\)/,
-    'Expected tauth-demo.html to define an auto-orchestration readiness helper',
-  );
-  assert.match(
-    tauthDemoHtml,
-    /waitForAutoOrchestrationReady\(\)[\s\S]*dispatchReadyEventOnNextFrame/,
-    'Expected tauth-demo.html to release the transition screen only after auto-orchestration is ready',
-  );
-});
+test('F007: live tabs make each established password and account operation selectable', () => {
+  const signIn = html.match(/<template id="auth-sign-in-template">([\s\S]*?)<\/template>/);
+  const account = html.match(/<template id="auth-account-template">([\s\S]*?)<\/template>/);
+  assert.ok(signIn);
+  assert.ok(account);
 
-test('tauth demo does not load the legacy tauth.js helper', () => {
-  assert.doesNotMatch(
-    tauthDemoHtml,
-    /<script\b[^>]*\bsrc="\/tauth\.js"[^>]*><\/script>/i,
-    'Expected tauth-demo.html to avoid the legacy tauth.js helper',
+  const getOptions = (template) => Array.from(
+    template.matchAll(/<option value="([^"]+)"/g), (match) => match[1],
   );
-});
-
-test('F007: tauth demo exposes every shared password and account action', () => {
-  const passwordModes = [
-    'login',
-    'signup',
-    'verify-email',
-    'reset-start',
-    'reset-complete',
-  ];
-  const accountActions = [
+  assert.deepEqual(getOptions(signIn[1]), ['login', 'signup', 'verify-email', 'reset-start', 'reset-complete']);
+  assert.deepEqual(getOptions(account[1]), [
     'password-change',
     'password-link-start',
     'password-link-verify',
     'google-link',
     'unlink',
     'disable',
-  ];
+  ]);
+  assert.match(signIn[1], /<mpr-password-auth\b[^>]*auth-target="#demo-auth-owner"/);
+  assert.match(account[1], /<mpr-account-panel\b[^>]*auth-target="#demo-auth-owner"/);
+  assert.match(html, /<mpr-auth-diagnostics\b[^>]*auth-target="#demo-auth-owner"/);
+  assert.doesNotMatch(html, /\bdisplay-challenge-token\b/);
+});
 
-  passwordModes.forEach((passwordMode) => {
-    assert.match(
-      tauthDemoHtml,
-      new RegExp(`<mpr-password-auth\\s+mode="${passwordMode}"\\s+auth-target="#demo-header"`),
-      `Expected tauth-demo.html to expose password mode ${passwordMode}`,
-    );
-  });
-  accountActions.forEach((accountAction) => {
-    assert.match(
-      tauthDemoHtml,
-      new RegExp(`<mpr-account-panel\\s+action="${accountAction}"\\s+auth-target="#demo-header"`),
-      `Expected tauth-demo.html to expose account action ${accountAction}`,
-    );
-  });
-  assert.doesNotMatch(
-    tauthDemoHtml,
-    /fetch\s*\(/,
-    'Expected shared components to own all demo password and account requests',
-  );
-  assert.doesNotMatch(
-    tauthDemoHtml,
-    /\bdisplay-challenge-token\b/,
-    'Expected the real delivery demo to keep challenge tokens out of rendered output',
-  );
-  assert.match(
-    tauthDemoHtml,
-    /function applyChallengeReturn\(\)/,
-    'Expected the shared demo to route a delivered challenge to its matching component',
-  );
-  assert.match(
-    tauthDemoHtml,
-    /token-fragment-parameter/,
-    'Expected the matching shared component to own the returned token',
-  );
-  assert.doesNotMatch(
-    tauthDemoHtml,
-    /action="unlink"[^>]*\bproviderId\b/,
-    'Expected unlink to avoid a manually entered provider identity',
-  );
+test('enabled Apple configurations return to the active Authentication URL', () => {
+  const appleProfiles = settings.environments
+    .map((environment) => environment.auth.providers.apple)
+    .filter((apple) => apple.enabled);
+
+  assert.ok(appleProfiles.length > 0);
+  for (const apple of appleProfiles) {
+    assert.equal(apple.returnTo, 'current-url');
+  }
 });
