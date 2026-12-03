@@ -16914,12 +16914,20 @@
     return challengeToken;
   }
 
+  function clearPasswordResetChallenge(setup) {
+    var challenge = setup.challenge;
+    if (challenge) {
+      challenge.token = "";
+      challenge.completion = null;
+      setup.challenge = null;
+    }
+  }
+
   function clearPasswordResetSetup(hostElement) {
     var setup = passwordResetSetups.get(hostElement);
     if (setup) {
       setup.controller.host.removeEventListener(AUTH_OPTIONS_CHANGE_EVENT, setup.optionsChanged);
-      setup.token = "";
-      setup.completion = null;
+      clearPasswordResetChallenge(setup);
       passwordResetSetups.delete(hostElement);
     }
   }
@@ -16945,7 +16953,12 @@
       clearPasswordResetSetup(hostElement);
       hostElement.update();
     };
-    var setup = { context: context, controller: controller, token: challengeToken, completion: null, optionsChanged: optionsChanged };
+    var setup = {
+      context: context,
+      controller: controller,
+      challenge: { token: challengeToken, completion: null },
+      optionsChanged: optionsChanged,
+    };
     passwordResetSetups.set(hostElement, setup);
     controller.host.addEventListener(AUTH_OPTIONS_CHANGE_EVENT, optionsChanged);
     return setup;
@@ -17242,6 +17255,7 @@
             renderAuthComponentError(this, "data-mpr-password-auth-error", error);
             return;
           }
+          var resetChallenge = passwordResetSetup?.challenge;
           var passwordElement = this;
           var navigationDefinition = {
             login: { mode: "reset-start", label: authContext.labels.forgotPassword },
@@ -17267,12 +17281,7 @@
             formElements.form.appendChild(navigationButton);
           }
           var currentAttempt = this.__passwordAttempt;
-          function handlePasswordSuccess() {
-            if (currentAttempt !== passwordElement.__passwordAttempt) {
-              return;
-            }
-            clearInvitationSetup(passwordElement);
-            clearPasswordResetSetup(passwordElement);
+          function renderPasswordSuccess() {
             setAuthFormStatus(
               formElements,
               "success",
@@ -17282,9 +17291,20 @@
             );
             if (navigationButton) {
               navigationButton.disabled = hostDisabled;
+              navigationButton.hidden = mode === PASSWORD_RESET_COMPLETE_MODE;
             }
             passwordElement.removeAttribute("data-mpr-password-auth-error");
             passwordElement.setAttribute("data-mpr-password-auth-status", "success");
+          }
+          function handlePasswordSuccess() {
+            if (currentAttempt !== passwordElement.__passwordAttempt) {
+              return;
+            }
+            clearInvitationSetup(passwordElement);
+            if (passwordResetSetup) {
+              clearPasswordResetChallenge(passwordResetSetup);
+            }
+            renderPasswordSuccess();
             dispatchEvent(passwordElement, "mpr-ui:password-auth:status", { mode: mode, status: "success" });
           }
           function handlePasswordFailure(error) {
@@ -17304,8 +17324,8 @@
                 message = authContext.labels.invitationCompletionUncertain;
               }
             }
-            if (passwordResetSetup) {
-              passwordResetSetup.completion = null;
+            if (resetChallenge) {
+              resetChallenge.completion = null;
               if (["invalid_challenge", "challenge_invalid", "challenge_expired", "user_not_allowed", "account_not_active", "account_disabled"].includes(errorCode)) {
                 clearPasswordResetSetup(passwordElement);
                 disableForm = true;
@@ -17335,8 +17355,8 @@
               return;
             }
             var request = readAuthFormRequest(definition, formElements.inputs);
-            if (passwordResetSetup) {
-              request.token = passwordResetSetup.token;
+            if (resetChallenge) {
+              request.token = resetChallenge.token;
             }
             if (invitationSetup) {
               if (request.password !== request.password_confirmation) {
@@ -17360,19 +17380,28 @@
               true,
             );
             passwordElement.setAttribute("data-mpr-password-auth-status", "loading");
+            function performSubmittedPasswordAction() {
+              return authContext.controller.performPasswordAction(mode, request);
+            }
+            var result;
+            if (resetChallenge) {
+              result = Promise.resolve().then(function submitLinkedPasswordReset() {
+                if (passwordResetSetup.challenge === resetChallenge) {
+                  return performSubmittedPasswordAction();
+                }
+              });
+              resetChallenge.completion = result;
+            }
             dispatchEvent(passwordElement, "mpr-ui:password-auth:submit", { mode: mode });
             dispatchEvent(passwordElement, "mpr-ui:password-auth:status", {
               mode: mode,
               status: "loading",
             });
-            var result = Promise.resolve(
-              authContext.controller.performPasswordAction(mode, request),
-            );
+            if (!resetChallenge) {
+              result = Promise.resolve(performSubmittedPasswordAction());
+            }
             if (invitationSetup) {
               invitationSetup.acceptance = result;
-            }
-            if (passwordResetSetup) {
-              passwordResetSetup.completion = result;
             }
             result.then(handlePasswordSuccess, handlePasswordFailure);
           };
@@ -17384,10 +17413,12 @@
           if (completingLinkedReset && !passwordResetSetup) {
             setAuthFormStatus(formElements, "error", authContext.labels.failure, true);
             this.setAttribute("data-mpr-password-auth-status", "error");
-          } else if (passwordResetSetup?.completion) {
+          } else if (passwordResetSetup && !resetChallenge) {
+            renderPasswordSuccess();
+          } else if (resetChallenge?.completion) {
             setAuthFormStatus(formElements, "loading", authContext.labels.loading, true);
             this.setAttribute("data-mpr-password-auth-status", "loading");
-            passwordResetSetup.completion.then(handlePasswordSuccess, handlePasswordFailure);
+            resetChallenge.completion.then(handlePasswordSuccess, handlePasswordFailure);
           } else if (completingInvitation && !invitationSetup) {
             setAuthFormStatus(formElements, "error", authContext.labels.invitationLinkRequired, true);
             this.setAttribute("data-mpr-password-auth-status", "error");

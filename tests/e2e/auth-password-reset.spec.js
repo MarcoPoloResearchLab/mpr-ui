@@ -28,7 +28,7 @@ async function mountReset(page, { mode = 'reset-complete', linked = true, resetE
   return page.locator('#reset-form');
 }
 
-test('linked reset keeps the token private through rerender and one pending completion', async ({ page }) => {
+test('linked reset keeps the token private and preserves confirmation through rerenders', async ({ page }) => {
   const requests = [];
   let accept;
   const acceptance = new Promise(resolve => { accept = resolve; });
@@ -42,15 +42,31 @@ test('linked reset keeps the token private through rerender and one pending comp
   await expect(form.locator('[name=token]')).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe('#other=retained');
   await form.evaluate(element => element.removeAttribute('disabled'));
+  await form.evaluate(element => {
+    element.addEventListener('mpr-ui:password-auth:submit', () => {
+      element.setAttribute('disabled', '');
+      element.removeAttribute('disabled');
+    }, { once: true });
+  });
   await form.getByLabel('New password', { exact: true }).fill(replacementPassword);
   await form.getByRole('button', { name: 'Reset password', exact: true }).click();
   await expect.poll(() => requests.length).toBe(1);
+  expect(await form.getAttribute('data-mpr-password-auth-status')).toBe('loading');
   await form.evaluate(element => element.setAttribute('locale', 'en'));
   await expect(form.getByRole('button', { name: 'Reset password', exact: true })).toBeDisabled();
   await expect(form.locator('[name=token]')).toHaveCount(0);
   accept();
   await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
   await expect(page.locator('#fixture-config-login-button')).toHaveAttribute('data-mpr-auth-status', 'authenticated');
+  await form.evaluate(element => {
+    element.setAttribute('disabled', '');
+    element.removeAttribute('disabled');
+    element.removeAttribute('locale');
+  });
+  expect(await form.getAttribute('data-mpr-password-auth-status')).toBe('success');
+  await expect(form.getByRole('status')).toHaveText('Your password has been reset.');
+  await expect(form.getByRole('button', { name: 'Reset password', exact: true })).toBeDisabled();
+  await expect(form.getByRole('button', { name: 'Send a new reset link', exact: true })).toBeHidden();
   expect(requests).toEqual([{ token: 'private-reset-secret', password: replacementPassword }]);
   const publicState = await page.evaluate(() => ({
     events: window.__resetEvents,
@@ -59,10 +75,12 @@ test('linked reset keeps the token private through rerender and one pending comp
   }));
   expect(JSON.stringify(publicState)).not.toContain('private-reset-secret');
   expect(JSON.stringify(publicState)).not.toContain(replacementPassword);
-  await form.evaluate(element => element.setAttribute('disabled', ''));
-  await form.evaluate(element => element.removeAttribute('disabled'));
-  await expect(form.getByRole('button', { name: 'Reset password', exact: true })).toBeDisabled();
-  expect(requests).toHaveLength(1);
+  expect(publicState.events.filter(event => event.mode === 'reset-complete' && event.status === 'success')).toHaveLength(1);
+  await form.evaluate(element => {
+    element.setAttribute('mode', 'login');
+    element.setAttribute('mode', 'reset-complete');
+  });
+  await expect(form.getByRole('button', { name: 'Send a new reset link', exact: true })).toBeVisible();
 });
 
 for (const fragment of ['', '#token=', '#token=&other=retained']) {
@@ -132,15 +150,41 @@ test('linked reset retains its token for a corrected password after a retryable 
   await form.getByRole('button', { name: 'Reset password', exact: true }).click();
   await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'error');
   await expect(form.getByRole('button', { name: 'Reset password', exact: true })).toBeEnabled();
-  await form.evaluate(element => element.setAttribute('disabled', ''));
-  await form.evaluate(element => element.removeAttribute('disabled'));
+  await expect(form.getByRole('button', { name: 'Send a new reset link', exact: true })).toBeVisible();
   await form.getByLabel('New password', { exact: true }).fill(replacementPassword);
   await form.getByRole('button', { name: 'Reset password', exact: true }).click();
   await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
+  await expect(form.getByRole('button', { name: 'Send a new reset link', exact: true })).toBeHidden();
   expect(requests).toEqual([
     { token: 'retry-reset-secret', password: 'short' },
     { token: 'retry-reset-secret', password: replacementPassword },
   ]);
+});
+
+test('linked reset cancels an unsent submission when the form changes modes', async ({ page }) => {
+  await page.route(resetURL, route => route.fulfill({
+    status: 200,
+    headers: authHeaders,
+    json: { user_id: 'reset-reader', user_email: 'reader@example.test' },
+  }));
+  await visitConfigLoaderFixture(page, 'auth=reset#token=changed-mode-reset-secret');
+  const form = await mountReset(page);
+  await form.evaluate((element, requestURL) => {
+    const requestPaths = [];
+    const fetch = window.fetch.bind(window);
+    window.__resetRequests = requestPaths;
+    window.fetch = (input, options) => {
+      if (input === requestURL) requestPaths.push(input);
+      return fetch(input, options);
+    };
+    element.addEventListener('mpr-ui:password-auth:submit', () => {
+      element.setAttribute('mode', 'login');
+    }, { once: true });
+  }, resetURL);
+  await form.getByLabel('New password', { exact: true }).fill(replacementPassword);
+  await form.getByRole('button', { name: 'Reset password', exact: true }).click();
+  await expect(form).toHaveAttribute('mode', 'login');
+  expect(await page.evaluate(() => window.__resetRequests)).toEqual([]);
 });
 
 for (const transition of ['navigation', 'disconnect', 'auth target', 'auth options']) {
