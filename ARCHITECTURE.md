@@ -158,12 +158,10 @@ The entity components own layout, slots, loading/empty presentation, scroll cont
 
 | Demo | Architecture surface |
 | --- | --- |
-| [`index.html`](index.html) | Config-first auth header, bands/cards, shared footer, sectioned drop-up, and theme state |
-| [`demo/components.html`](demo/components.html) | General visual elements, both menu placements, and all section modes |
-| [`demo/auth-provider-chooser.html`](demo/auth-provider-chooser.html) | Provider-intent primitive and safe events |
-| [`demo/tauth-demo.html`](demo/tauth-demo.html) | TAuth controller, Google/password flows, account panels, and diagnostics |
-| [`demo/standalone.html`](demo/standalone.html) | Login-only owner and authenticated user menu |
-| [`demo/entity-workspace.html`](demo/entity-workspace.html) | Collection/detail composition and headless selection state |
+| [`index.html`](index.html) | Shared demo navigation and a featured workspace preview |
+| [`demo/components.html`](demo/components.html) | Navigation, appearance, and content specimens with in-place variants |
+| [`demo/entity-workspace.html`](demo/entity-workspace.html) | JSON-backed collection and detail composition with selection, filtering, and pagination |
+| [`demo/tauth-demo.html`](demo/tauth-demo.html) | Provider intent preview, a choice of header or standalone auth owner, password and account flows, and diagnostics |
 
 ## Validation
 
