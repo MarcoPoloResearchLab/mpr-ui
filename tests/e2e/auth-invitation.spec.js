@@ -200,3 +200,97 @@ test('an invitation-only tenant can offer login without password recovery', asyn
   await expect(login.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(login.getByRole('button', { name: 'Forgot password?' })).toHaveCount(0);
 });
+
+test('exact nonempty passwords survive invitation confirmation, sign-in, and password change', async ({ page }) => {
+  const requests = [];
+  for (const endpoint of [invitationPath, 'https://auth.fixture.test/auth/password/login', 'https://auth.fixture.test/auth/account/password/change']) {
+    await page.route(endpoint, async route => {
+      requests.push({ endpoint, body: route.request().postDataJSON() });
+      await route.fulfill({ status: 200, headers: authHeaders, json: { user_id: 'exact-reader', user_email: 'exact@example.test' } });
+    });
+  }
+  await visitConfigLoaderFixture(page, 'auth=invitation#token=exact-invitation-token');
+  const invitation = await mountInvitation(page, 'en');
+  const chosenPassword = ' \t\u00a0\u2003 ';
+  const changedPassword = ' e\u0301🔐é ';
+  await invitation.getByLabel('New password', { exact: true }).fill(chosenPassword);
+  await invitation.getByLabel('Confirm password', { exact: true }).fill(' ');
+  await invitation.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+  await expect(invitation.getByRole('status')).toHaveText('Passwords do not match.');
+  expect(requests).toEqual([]);
+  await invitation.getByLabel('Confirm password', { exact: true }).fill(chosenPassword);
+  await invitation.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+  await expect(invitation).toHaveAttribute('data-mpr-password-auth-status', 'success');
+  await page.evaluate(() => {
+    const owner = document.querySelector('#fixture-config-login-button');
+    window.MPRUI.testing.unauthenticate(owner);
+    const login = document.createElement('mpr-password-auth');
+    login.id = 'exact-login';
+    login.setAttribute('mode', 'login');
+    login.setAttribute('auth-target', '#fixture-config-login-button');
+    login.setAttribute('auth-config', owner.getAttribute('auth-config'));
+    document.body.append(login);
+  });
+  const login = page.locator('#exact-login');
+  await login.getByLabel('Email', { exact: true }).fill('exact@example.test');
+  await login.getByLabel('Password', { exact: true }).fill(chosenPassword);
+  await login.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(login).toHaveAttribute('data-mpr-password-auth-status', 'success');
+  await page.evaluate(() => {
+    const change = document.createElement('mpr-account-panel');
+    change.id = 'exact-change';
+    change.setAttribute('action', 'password-change');
+    change.setAttribute('auth-target', '#fixture-config-login-button');
+    change.setAttribute('auth-config', document.querySelector('#fixture-config-login-button').getAttribute('auth-config'));
+    document.body.append(change);
+  });
+  const change = page.locator('#exact-change');
+  await change.getByLabel('Current password', { exact: true }).fill(chosenPassword);
+  await change.getByLabel('New password', { exact: true }).fill(changedPassword);
+  await change.getByRole('button', { name: 'Change password', exact: true }).click();
+  await expect(change).toHaveAttribute('data-mpr-account-panel-status', 'success');
+  expect(requests).toEqual([
+    { endpoint: invitationPath, body: { token: 'exact-invitation-token', password: chosenPassword } },
+    { endpoint: 'https://auth.fixture.test/auth/password/login', body: { email: 'exact@example.test', password: chosenPassword } },
+    { endpoint: 'https://auth.fixture.test/auth/account/password/change', body: { current_password: chosenPassword, new_password: changedPassword } },
+  ]);
+});
+
+test('tenant policy errors show the service sentence as text and a stable account-form fallback', async ({ page }) => {
+  const policyMessage = '<strong>Choose a tenant-approved password.</strong>';
+  await page.route(invitationPath, route => route.fulfill({
+    status: 422,
+    headers: authHeaders,
+    json: { error: 'password_policy_violation', message: policyMessage, details: { minimum_length: 12, require_character_mix: true } },
+  }));
+  await visitConfigLoaderFixture(page, 'auth=invitation#token=policy-invitation-token');
+  const invitation = await mountInvitation(page, 'en');
+  await invitation.getByLabel('New password', { exact: true }).fill(' ');
+  await invitation.getByLabel('Confirm password', { exact: true }).fill(' ');
+  await invitation.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+  await expect(invitation).toHaveAttribute('data-mpr-password-auth-error', 'password_policy_violation');
+  await expect(invitation.getByRole('status')).toHaveText(policyMessage);
+  await expect(invitation.locator('strong')).toHaveCount(0);
+  await expect(invitation.getByRole('button', { name: 'Accept invitation', exact: true })).toBeEnabled();
+  await page.route('https://auth.fixture.test/auth/account/password/change', route => route.fulfill({
+    status: 422,
+    headers: authHeaders,
+    json: { error: 'password_policy_violation', details: { minimum_length: 12, require_character_mix: true } },
+  }));
+  await page.evaluate(() => {
+    const owner = document.querySelector('#fixture-config-login-button');
+    window.MPRUI.testing.authenticate(owner, { user_id: 'policy-reader', user_email: 'policy@example.test' });
+    const change = document.createElement('mpr-account-panel');
+    change.id = 'policy-change';
+    change.setAttribute('action', 'password-change');
+    change.setAttribute('auth-target', '#fixture-config-login-button');
+    change.setAttribute('auth-config', owner.getAttribute('auth-config'));
+    document.body.append(change);
+  });
+  const change = page.locator('#policy-change');
+  await change.getByLabel('Current password', { exact: true }).fill(' ');
+  await change.getByLabel('New password', { exact: true }).fill('x');
+  await change.getByRole('button', { name: 'Change password', exact: true }).click();
+  await expect(change).toHaveAttribute('data-mpr-account-panel-error', 'password_policy_violation');
+  await expect(change.getByRole('status')).toHaveText("This password does not meet the application's requirements. Choose a different password.");
+});

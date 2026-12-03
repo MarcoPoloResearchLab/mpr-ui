@@ -464,7 +464,7 @@ test.describe('Runtime configuration presentation ownership', () => {
     });
   });
 
-  for (const mode of ['verify-email', 'reset-complete']) {
+  for (const mode of ['verify-email']) {
     test(`review: ${mode} keeps its challenge when enabled`, async ({ page }) => {
       await visitConfigLoaderFixture(page, 'auth_action=' + mode + '#token=review-token');
       await mountF007Component(page, 'mpr-password-auth', 'mode', mode, {

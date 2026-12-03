@@ -123,6 +123,7 @@ Rules:
 - enabled password auth requires `loginPath`, `signupPath`, `verifyEmailPath`, `resetStartPath`, and `resetCompletePath` in `auth.password`.
 - `auth.password.invitationCompletePath` is optional. Configure it when the tenant provides an invitation recipient page. The invitation form requires it; other password flows do not.
 - `auth.password.invitationPreviewPath` enables display of a verified recipient email on the invitation form. The endpoint accepts `{ token }` and returns `{ email }` for a valid invitation.
+- `auth.password.resetEnabled` is an optional boolean. Set it to `false` to hide recovery navigation and reject reset actions. Omission and `true` enable shared recovery behavior.
 - account panels require every path in `auth.account`.
 - a disabled provider contains only `enabled: false`.
 - Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path.
@@ -218,6 +219,8 @@ Apple Developer portal values belong to TAuth and deployment configuration. Brow
 ### Password and account actions
 
 Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `login`, `signup`, `verify-email`, `reset-start`, `reset-complete`, or `invitation-complete`.
+
+For a reset email link, serve the tenant's configured reset page with `mode="reset-complete"` and `token-fragment-parameter="token"`. The form consumes the fragment, keeps its token in private memory, and renders the new password field. After completion, use the normal authenticated lifecycle to open the application. TAuth owns recovery policy and email delivery. Manual-code reset forms omit the fragment attribute and expose their challenge-code field.
 
 ```html
 <mpr-password-auth

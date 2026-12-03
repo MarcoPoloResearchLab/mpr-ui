@@ -64,7 +64,7 @@
     "resetStartPath",
     "resetCompletePath",
   ]);
-  var AUTH_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath", "invitationPreviewPath"]);
+  var AUTH_PASSWORD_OPTIONAL_KEYS = Object.freeze(["invitationCompletePath", "invitationPreviewPath", "resetEnabled"]);
   var AUTH_ACCOUNT_KEYS = Object.freeze([
     "passwordChangePath",
     "passwordLinkStartPath",
@@ -351,7 +351,9 @@
     });
     optionalKeys.forEach(function normalizeOptionalPath(key) {
       if (Object.prototype.hasOwnProperty.call(sectionPayload, key)) {
-        normalizedPaths[key] = requireNavigationPath(sectionPayload, key, scope);
+        normalizedPaths[key] = key === "resetEnabled"
+          ? requireBoolean(sectionPayload, key, scope)
+          : requireNavigationPath(sectionPayload, key, scope);
       }
     });
     return Object.freeze(normalizedPaths);
