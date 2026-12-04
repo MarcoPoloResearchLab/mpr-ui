@@ -1114,6 +1114,56 @@ test('autoOrchestrate loads the bundle once after config application and caches 
   );
 });
 
+test('an opted-in unconfigured origin skips the bundle while the manual config API stays strict', async () => {
+  resetEnvironment();
+  const owner = createElement({
+    'data-config-url': '/config-ui.yaml',
+    'data-allow-unconfigured-origin': '',
+  });
+  const documentStub = createDocumentStub({
+    selectors: { 'mpr-header[data-config-url]': owner },
+  });
+  setupYamlEnvironment(createBaseConfig(), {
+    document: documentStub.document,
+    origin: 'https://static.example.com',
+  });
+  const namespace = loadNamespace();
+
+  assert.equal(await namespace.whenAutoOrchestrationReady(), false);
+  assert.equal(owner.getAttribute('auth-config'), null);
+  assert.deepEqual(documentStub.appendedScripts, []);
+  assert.deepEqual(documentStub.dispatchedEvents, []);
+  await assert.rejects(namespace.applyYamlConfig({ configUrl: '/config-ui.yaml' }), {
+    message: 'config-ui.yaml has no environment for origin https://static.example.com',
+  });
+});
+
+test('an opted-in origin with multiple matches still rejects configuration', async () => {
+  resetEnvironment();
+  const owner = createElement({
+    'data-config-url': '/config-ui.yaml',
+    'data-allow-unconfigured-origin': '',
+  });
+  const documentStub = createDocumentStub({
+    selectors: { 'mpr-header[data-config-url]': owner },
+  });
+  const config = createBaseConfig();
+  config.environments.push(createBaseConfig().environments[0]);
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    setupYamlEnvironment(config, { document: documentStub.document });
+    const namespace = loadNamespace();
+    await assert.rejects(namespace.whenAutoOrchestrationReady(), {
+      message: 'config-ui.yaml has multiple environments for origin https://example.com',
+    });
+    assert.deepEqual(documentStub.appendedScripts, []);
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
 test('autoOrchestrate revalidates the mutable latest bundle and requires its public API', async () => {
   resetEnvironment();
   const header = createElement({ 'data-config-url': '/config-ui.yaml' });

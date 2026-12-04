@@ -5,7 +5,6 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const yaml = require('js-yaml');
 
 const routeModule = join(__dirname, '..', 'demo', 'auth-constants.js');
 
@@ -30,7 +29,6 @@ test('authentication routes choose the requested view and prioritize delivered c
     assert.deepEqual(readAuthDemoRoute(new URLSearchParams(query)), expected, query);
   }
 });
-
 test('logout and view links preserve the chosen standalone placement on the canonical route', async () => {
   const { createAuthDemoLink } = await loadRouteContract();
 
@@ -46,14 +44,4 @@ test('unknown route values fail at the demo boundary', async () => {
   for (const query of ['view=diagnostics', 'surface=modal', 'auth_action=unknown']) {
     assert.throws(() => readAuthDemoRoute(new URLSearchParams(query)), /Unknown authentication example/, query);
   }
-});
-
-test('live authentication origins match the configured hosted and local services', async () => {
-  const { LIVE_AUTH_ORIGINS } = await loadRouteContract();
-  const config = yaml.load(readFileSync(join(__dirname, '..', 'demo', 'config-ui.yaml'), 'utf8'));
-  const liveOrigins = config.environments
-    .filter((environment) => environment.description !== 'Apple-only local profile')
-    .flatMap((environment) => environment.origins);
-
-  assert.deepEqual(LIVE_AUTH_ORIGINS, liveOrigins);
 });

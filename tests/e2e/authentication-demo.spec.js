@@ -1,5 +1,6 @@
 // @ts-check
 
+const { readFileSync } = require('node:fs');
 const { extname, join } = require('node:path');
 const { test, expect } = require('./support/browserCoverage');
 const { googleIdentityStub } = require('./support/fixturePage');
@@ -8,6 +9,8 @@ const DEMO_ORIGIN = 'https://ui.mprlab.com';
 const AUTH_ORIGIN = 'https://tauth-api.mprlab.com';
 const AUTH_PATH = '/demo/tauth-demo.html';
 const AUTH_URL = DEMO_ORIGIN + AUTH_PATH;
+const AUTH_CONFIG_PATH = '/demo/config-ui.yaml';
+const STAGING_ORIGIN = 'https://mpr-ui-staging.example.test';
 const PARSER_URL = 'https://cdn.jsdelivr.net/npm/js-yaml@5.4.1/dist/browser/js-yaml.umd.min.js';
 const GOOGLE_URL = 'https://accounts.google.com/gsi/client';
 const REPOSITORY_ROOT = join(__dirname, '../..');
@@ -24,7 +27,7 @@ const AUTH_ASSETS = new Set([
   '/demo/auth-provider-chooser.js',
   '/demo/status-panel.js',
   '/demo/tauth-settings-modal.js',
-  '/demo/config-ui.yaml',
+  AUTH_CONFIG_PATH,
   '/mpr-ui.js',
   '/mpr-ui.css',
   '/mpr-ui-config.js',
@@ -34,6 +37,8 @@ const FIXTURE_PROFILE = Object.freeze({
   user_email: 'fixture@example.test',
   display: 'Fixture Account',
 });
+const FIXTURE_GOOGLE_SUBJECT = '109183750949212349080';
+const FIXTURE_GOOGLE_CREDENTIAL = googleCredential(FIXTURE_GOOGLE_SUBJECT);
 const AUTHENTICATING_POSTS = new Set([
   '/auth/password/login',
   '/auth/password/verify-email',
@@ -41,18 +46,25 @@ const AUTHENTICATING_POSTS = new Set([
   '/auth/account/password/link/verify',
 ]);
 
+/** @param {string} subject */
+function googleCredential(subject) {
+  const claims = Buffer.from(JSON.stringify({ sub: subject, email: 'linked@example.test' }));
+  return 'fixture-header.' + claims.toString('base64url') + '.fixture-signature';
+}
+
 /**
  * Serves the real demo assets under the selected origin and substitutes only
  * the TAuth HTTP boundary and provider dependencies.
  * @param {import('@playwright/test').Page} page
- * @param {string} [origin]
+ * @param {{origin?: string, configYaml?: string, beforeUnlinkResponse?: () => Promise<unknown>}} [options]
  */
-async function stubAuthDemo(page, origin = DEMO_ORIGIN) {
+async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnlinkResponse } = {}) {
   let authenticated = false;
+  let googleLinked = false;
   /** @type {Array<{path: string, body: unknown}>} */
   const authRequests = [];
 
-  await page.route('**/*', (route) => {
+  await page.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.href === PARSER_URL) {
@@ -63,6 +75,9 @@ async function stubAuthDemo(page, origin = DEMO_ORIGIN) {
     }
     if (url.href === GOOGLE_URL) {
       return route.fulfill({ body: googleIdentityStub, contentType: JS_TYPE });
+    }
+    if (url.origin === origin && url.pathname === AUTH_CONFIG_PATH && configYaml) {
+      return route.fulfill({ body: configYaml, contentType: SOURCE_TYPES['.yaml'] });
     }
     if (url.origin === origin && AUTH_ASSETS.has(url.pathname)) {
       return route.fulfill({
@@ -97,6 +112,21 @@ async function stubAuthDemo(page, origin = DEMO_ORIGIN) {
         return route.fulfill({ status: 204, headers });
       case '/auth/account/password/change':
         return route.fulfill({ status: 400, headers, json: { message: 'Fixture rejected the password change' } });
+      case '/auth/account/google/link':
+        if (!authenticated || request.postDataJSON()?.google_id_token !== FIXTURE_GOOGLE_CREDENTIAL) {
+          return route.fulfill({ status: 400, headers, json: { error: 'fixture.google_link_rejected' } });
+        }
+        googleLinked = true;
+        return route.fulfill({ json: { ...FIXTURE_PROFILE, state: 'active' }, headers });
+      case '/auth/account/unlink': {
+        const link = request.postDataJSON();
+        if (!authenticated || !googleLinked || link?.provider !== 'google' || link?.provider_id !== FIXTURE_GOOGLE_SUBJECT) {
+          return route.fulfill({ status: 400, headers, json: { error: 'fixture.unlink_rejected' } });
+        }
+        googleLinked = false;
+        await beforeUnlinkResponse?.();
+        return route.fulfill({ json: { ...FIXTURE_PROFILE, display: 'Fixture Account After Unlink', state: 'active' }, headers });
+      }
       default:
         return route.fulfill({ status: 404, headers });
     }
@@ -116,18 +146,60 @@ async function visitAuthDemo(page, url) {
     .toHaveAttribute('aria-current', 'page');
 }
 
+/** @param {import('@playwright/test').Locator} owner */
+async function signInWithEmail(owner) {
+  await owner.getByRole('button', { name: 'Continue with email', exact: true }).click();
+  const login = owner.locator('mpr-password-auth[mode="login"]');
+  await login.getByLabel('Email', { exact: true }).fill(FIXTURE_PROFILE.user_email);
+  await login.getByLabel('Password', { exact: true }).fill('Synthetic-Original-1');
+  await login.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {string} credential
+ */
+async function linkGoogle(page, credential) {
+  await page.locator('[data-auth-flow]').selectOption('google-link');
+  const googleButton = page.locator('mpr-account-panel [data-mpr-google-sentinel]');
+  await googleButton.click();
+  await googleButton.evaluate((control, proof) => {
+    window['google'].accounts.id.__callback({ credential: proof, state: control.getAttribute('data-google-state') });
+  }, credential);
+}
+
+test('a staging origin in the canonical YAML starts live authentication through one config load', async ({ page }) => {
+  const config = readFileSync(join(REPOSITORY_ROOT, AUTH_CONFIG_PATH.slice(1)), 'utf8');
+  const stagingConfig = config.replace(`"${DEMO_ORIGIN}"`, `"${STAGING_ORIGIN}"`);
+  const authRequests = await stubAuthDemo(page, { origin: STAGING_ORIGIN, configYaml: stagingConfig });
+  const requestedPaths = [];
+  page.on('request', (request) => requestedPaths.push(new URL(request.url()).pathname));
+
+  await visitAuthDemo(page, STAGING_ORIGIN + AUTH_PATH + '?view=sign-in');
+  await expect(page.locator('[data-auth-live]')).toBeVisible();
+  await expect(page.locator('[data-demo-auth-status]')).toHaveText('Signed out');
+  await expect(page.getByRole('navigation', { name: 'Sign-in placement' })).toBeVisible();
+  expect(requestedPaths.filter((path) => path === AUTH_CONFIG_PATH)).toHaveLength(1);
+  await expect.poll(() => authRequests.some((request) => request.path === '/auth/nonce')).toBe(true);
+  await expect.poll(() => requestedPaths.includes('/gsi/client')).toBe(true);
+  expect(requestedPaths.indexOf('/mpr-ui-config.js')).toBeLessThan(requestedPaths.indexOf(AUTH_CONFIG_PATH));
+  expect(requestedPaths.indexOf(AUTH_CONFIG_PATH)).toBeLessThan(requestedPaths.indexOf('/mpr-ui.js'));
+  expect(requestedPaths.indexOf('/mpr-ui.js')).toBeLessThan(requestedPaths.indexOf('/gsi/client'));
+});
+
 for (const [port, view] of [['4178', 'sign-in'], ['4179', 'account']]) {
   test('authentication remains a static preview on port ' + port, async ({ page }) => {
     const origin = 'http://127.0.0.1:' + port;
-    await stubAuthDemo(page, origin);
+    await stubAuthDemo(page, { origin });
     const requestedPaths = [];
     page.on('request', (request) => requestedPaths.push(new URL(request.url()).pathname));
 
     await visitAuthDemo(page, origin + AUTH_PATH + '?view=' + view);
     await expect(page.getByText('Static preview', { exact: true })).toBeVisible();
     await expect(page.locator('[data-config-url]')).toHaveCount(0);
-    expect(requestedPaths).not.toContain('/mpr-ui-config.js');
-    expect(requestedPaths).not.toContain('/demo/config-ui.yaml');
+    expect(requestedPaths.filter((path) => path === AUTH_CONFIG_PATH)).toHaveLength(1);
+    expect(requestedPaths).not.toContain('/mpr-ui.js');
+    expect(requestedPaths).not.toContain('/gsi/client');
     expect(requestedPaths.some((path) => path.startsWith('/auth/'))).toBe(false);
   });
 }
@@ -164,6 +236,7 @@ for (const challenge of PASSWORD_CHALLENGES) {
 
     const form = page.locator('mpr-password-auth[mode="' + challenge.action + '"]');
     await expect(page.locator('[data-auth-flow]')).toHaveValue(challenge.action);
+    await expect(page.getByRole('navigation', { name: 'Sign-in placement' })).toBeHidden();
     await expect(page).toHaveURL(challengeUrl);
     expect(authRequests.some((request) => request.path === challenge.endpoint)).toBe(false);
     if (challenge.payload.password) {
@@ -189,15 +262,12 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   const account = page.locator('mpr-account-panel[action="password-link-verify"]');
   const linkGuidance = page.getByText('After Apple sign-in, follow the original verification link again.');
   await expect(flowPicker).toHaveValue('password-link-verify');
+  await expect(page.getByRole('navigation', { name: 'Sign-in placement' })).toBeHidden();
   await expect(account).toHaveAttribute('data-mpr-account-panel-status', 'unauthenticated');
   await expect(linkGuidance).toBeVisible();
   await expect(page).toHaveURL(challengeUrl + '#token=' + token);
 
-  await owner.getByRole('button', { name: 'Continue with email', exact: true }).click();
-  const login = owner.locator('mpr-password-auth[mode="login"]');
-  await login.getByLabel('Email', { exact: true }).fill(FIXTURE_PROFILE.user_email);
-  await login.getByLabel('Password', { exact: true }).fill('Synthetic-Original-1');
-  await login.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signInWithEmail(owner);
   await expect(status).toHaveText('Signed in');
   await expect(linkGuidance).toBeHidden();
 
@@ -223,7 +293,7 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   await expect(unlink).not.toHaveAttribute('identities', /.+/);
   await expect(unlink.locator('option')).toHaveCount(0);
   await expect(unlink.getByRole('button', { name: 'Remove identity' })).toHaveCount(0);
-  await expect(page.getByText('The host application must supply the linked sign-in methods available for removal.')).toBeVisible();
+  await expect(page.getByText('Link Google on this page to make it available for removal.')).toBeVisible();
   expect(authRequests.some((request) => request.path === '/auth/account/unlink')).toBe(false);
 
   const userMenuTrigger = page.locator('mpr-user [data-mpr-user="trigger"]');
@@ -251,4 +321,87 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   await flowPicker.selectOption('signup');
   await expect(page.locator('mpr-password-auth[mode="signup"]').getByRole('button', { name: 'Create account' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('the account view unlinks only a successfully linked Google method in the current account', async ({ page }) => {
+  const authRequests = await stubAuthDemo(page);
+  await visitAuthDemo(page, AUTH_URL + '?view=account&surface=standalone');
+  const flowPicker = page.locator('[data-auth-flow]');
+  const status = page.locator('[data-demo-auth-status]');
+  await signInWithEmail(page.locator('#demo-auth-owner'));
+  await expect(status).toHaveText('Signed in');
+
+  const unlink = page.locator('mpr-account-panel[action="unlink"]');
+  await linkGoogle(page, googleCredential('rejected-fixture-subject'));
+  await expect(page.locator('mpr-account-panel')).toHaveAttribute('data-mpr-account-panel-status', 'error');
+  await flowPicker.selectOption('unlink');
+  await expect(unlink.getByRole('button', { name: 'Remove identity' })).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window['accountEventDetails'] = [];
+    for (const name of ['mpr-ui:auth:authenticated', 'mpr-ui:auth:status-change', 'mpr-ui:account:updated', 'mpr-ui:account-panel:status']) {
+      document.addEventListener(name, (event) => window['accountEventDetails'].push(event['detail']));
+    }
+  });
+  await linkGoogle(page, FIXTURE_GOOGLE_CREDENTIAL);
+  await expect.poll(() => page.evaluate(() => window['accountEventDetails'].some((event) => event?.action === 'google-link'))).toBe(true);
+  await flowPicker.selectOption('unlink');
+  await expect(unlink.getByRole('option', { name: 'Google' })).toHaveAttribute('value', '0');
+  expect(await unlink.getAttribute('identities')).toBeNull();
+  expect(await page.content()).not.toContain(FIXTURE_GOOGLE_SUBJECT);
+  const publicState = await page.evaluate(() => JSON.stringify([
+    window['accountEventDetails'], Object.entries(localStorage), Object.entries(sessionStorage),
+  ]));
+  expect(publicState).not.toContain(FIXTURE_GOOGLE_SUBJECT);
+  expect(publicState).not.toContain(FIXTURE_GOOGLE_CREDENTIAL);
+
+  await unlink.getByRole('button', { name: 'Remove identity' }).click();
+  await expect.poll(() => authRequests.find((request) => request.path === '/auth/account/unlink')?.body)
+    .toEqual({ provider: 'google', provider_id: FIXTURE_GOOGLE_SUBJECT });
+  await expect(unlink.getByRole('option')).toHaveCount(0);
+  const unlinkStatuses = await page.evaluate(() => window['accountEventDetails']
+    .filter((detail) => detail?.action === 'unlink' && detail?.status !== 'updated'));
+  expect(unlinkStatuses).toEqual([{ action: 'unlink', status: 'success' }]);
+  await expect(status).toHaveText('Signed in');
+
+  await page.evaluate(() => { window['accountEventDetails'] = []; });
+  await linkGoogle(page, FIXTURE_GOOGLE_CREDENTIAL);
+  await expect.poll(() => page.evaluate(() => window['accountEventDetails'].some((event) => event?.action === 'google-link'))).toBe(true);
+  await page.locator('#demo-auth-owner').evaluate((owner, profile) => {
+    window['MPRUI'].testing.authenticate(owner, { ...profile, user_id: 'another-fixture-user' });
+  }, FIXTURE_PROFILE);
+  await flowPicker.selectOption('unlink');
+  await expect(unlink.getByRole('button', { name: 'Remove identity' })).toHaveCount(0);
+});
+
+test('a delayed unlink response preserves a later link for the same Google account', async ({ page }) => {
+  let releaseUnlinkResponse;
+  const heldUnlinkResponse = new Promise((resolve) => { releaseUnlinkResponse = resolve; });
+  const authRequests = await stubAuthDemo(page, { beforeUnlinkResponse: () => heldUnlinkResponse });
+  await visitAuthDemo(page, AUTH_URL + '?view=account&surface=standalone');
+  const flowPicker = page.locator('[data-auth-flow]');
+  const unlink = page.locator('mpr-account-panel[action="unlink"]');
+  await signInWithEmail(page.locator('#demo-auth-owner'));
+  await expect(page.locator('[data-demo-auth-status]')).toHaveText('Signed in');
+  await page.evaluate(() => {
+    window['accountUpdates'] = [];
+    document.addEventListener('mpr-ui:account:updated', (event) => window['accountUpdates'].push(event['detail'].action));
+  });
+
+  await linkGoogle(page, FIXTURE_GOOGLE_CREDENTIAL);
+  await expect.poll(() => page.evaluate(() => window['accountUpdates'])).toEqual(['google-link']);
+  await flowPicker.selectOption('unlink');
+
+  try {
+    await unlink.getByRole('button', { name: 'Remove identity' }).click();
+    await expect.poll(() => authRequests.some((request) => request.path === '/auth/account/unlink')).toBe(true);
+    await linkGoogle(page, FIXTURE_GOOGLE_CREDENTIAL);
+    await expect.poll(() => page.evaluate(() => window['accountUpdates'])).toEqual(['google-link', 'google-link']);
+  } finally {
+    releaseUnlinkResponse();
+  }
+
+  await expect.poll(() => page.evaluate(() => window['accountUpdates'])).toEqual(['google-link', 'google-link', 'unlink']);
+  await flowPicker.selectOption('unlink');
+  await expect(unlink.getByRole('option', { name: 'Google' })).toHaveAttribute('value', '0');
 });

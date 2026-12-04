@@ -54,9 +54,10 @@ test('MU-132: markAuthenticated function dispatches mpr-ui:auth:authenticated ev
   const bundlePath = path.join(__dirname, '..', 'mpr-ui.js');
   const bundleSource = fs.readFileSync(bundlePath, 'utf8');
 
-  // Verify markAuthenticated dispatches the event
-  const markAuthenticatedPattern = /function markAuthenticated\(profile\)\s*\{[\s\S]*?dispatchEvent\(rootElement,\s*["']mpr-ui:auth:authenticated["']/;
+  const authenticatedEventPattern = /\bvar AUTHENTICATED_EVENT\s*=\s*["']mpr-ui:auth:authenticated["'];/;
+  const markAuthenticatedPattern = /function markAuthenticated\(profile\)\s*\{[\s\S]*?dispatchEvent\(rootElement,\s*AUTHENTICATED_EVENT,/;
 
+  assert.match(bundleSource, authenticatedEventPattern);
   assert.ok(
     markAuthenticatedPattern.test(bundleSource),
     'markAuthenticated should dispatch mpr-ui:auth:authenticated event'

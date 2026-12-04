@@ -150,7 +150,6 @@ test('B046: the current parser preserves the canonical provider maps', () => {
     [
       { description: 'Hosted TAuth demo', google: true, apple: true, password: true },
       { description: 'Local TAuth demo', google: true, apple: false, password: true },
-      { description: 'Apple-only local profile', google: false, apple: true, password: false },
     ],
   );
 });
