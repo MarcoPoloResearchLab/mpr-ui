@@ -122,6 +122,16 @@
   var PASSWORD_AUTH_MODE_EVENT = "mpr-ui:password-auth:mode-change";
   var ACCOUNT_PANEL_ACTION_ATTRIBUTE = "action";
   var ACCOUNT_PANEL_IDENTITIES_ATTRIBUTE = "identities";
+  var ACCOUNT_PANEL_RECENT_GOOGLE_LINK_ATTRIBUTE = "unlink-recent-google-link";
+  var ACCOUNT_UPDATED_EVENT = "mpr-ui:account:updated";
+  var AUTHENTICATED_EVENT = "mpr-ui:auth:authenticated";
+  var ACCOUNT_PANEL_AUTH_EVENTS = Object.freeze([
+    AUTHENTICATED_EVENT,
+    "mpr-ui:auth:unauthenticated",
+    AUTH_OPTIONS_CHANGE_EVENT,
+    ACCOUNT_UPDATED_EVENT,
+  ]);
+  var GOOGLE_LINK_LABEL = "Google";
   var CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE =
     "token-fragment-parameter";
   var AUTH_FORM_STYLE_ID = "mpr-ui-auth-form-styles";
@@ -502,7 +512,7 @@
    * @typedef {"login"|"signup"|"verify-email"|"reset-start"|"reset-complete"|"invitation-complete"} PasswordAuthAction
    * @typedef {"password-change"|"password-link-start"|"password-link-verify"|"google-link"|"unlink"|"disable"} AccountAuthAction
    * @typedef {{ email?: string, password?: string, token?: string }} PasswordActionRequest
-   * @typedef {{ currentPassword?: string, newPassword?: string, email?: string, password?: string, token?: string, credential?: string, nonceToken?: string, provider?: string, providerId?: string }} AccountActionRequest
+   * @typedef {{ currentPassword?: string, newPassword?: string, email?: string, password?: string, token?: string, credential?: string, nonceToken?: string, provider?: string, providerId?: string, retainGoogleLink?: boolean }} AccountActionRequest
    * @typedef {{ provider: "apple"|"google"|"password", providerId: string, label: string }} AccountIdentityOption
    * @typedef {{ action: PasswordAuthAction|AccountAuthAction, status: "authenticated"|"accepted"|"updated"|"disabled", expiresUnix?: number|null }} NormalizedAuthActionResult
    * @typedef {{ mode: PasswordAuthAction, status: "loading"|"success"|"error", code?: string }} PasswordAuthStatusEventDetail
@@ -5379,6 +5389,29 @@
     return googleIdentityPromise;
   }
 
+  /** @type {WeakMap<object, { userId: string, providerId: string }>} */
+  var recentGoogleLinks = new WeakMap();
+
+  /** @param {string} credential */
+  function requireGoogleLinkSubject(credential) {
+    var segments = credential.split(".");
+    var claims;
+    if (segments.length === 3) {
+      try {
+        claims = JSON.parse(global.atob(segments[1].replace(/-/g, "+").replace(/_/g, "/")));
+      } catch (_error) {
+        claims = null;
+      }
+    }
+    if (claims && typeof claims.sub === "string" && claims.sub.trim() === claims.sub && claims.sub) {
+      return claims.sub;
+    }
+    throw createTAuthActionError(
+      "mpr-ui.account.google_link_subject_required",
+      "Google account linking requires a valid identity subject",
+    );
+  }
+
   function createAuthHeader(rootElement, rawOptions) {
     if (!rootElement || typeof rootElement.dispatchEvent !== "function") {
       throw new Error("MPRUI.createAuthHeader requires a DOM element");
@@ -5430,6 +5463,7 @@
 
     function invalidateAuthLifecycle() {
       lifecycleVersion += 1;
+      recentGoogleLinks.delete(state);
       if (nonceRequest) {
         var controller = nonceRequest.controller;
         nonceRequest = null;
@@ -5821,6 +5855,10 @@
       var shouldEmit =
         state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED ||
         lastAuthenticatedSignature !== signature;
+      var recentGoogle = recentGoogleLinks.get(state);
+      if (recentGoogle && recentGoogle.userId !== profile.user_id) {
+        recentGoogleLinks.delete(state);
+      }
       state.profile = profile;
       lastAuthenticatedSignature = signature;
       hasEmittedUnauthenticated = false;
@@ -5828,7 +5866,7 @@
       updateDatasetFromProfile(profile);
       updateAuthStatus(AUTH_CONTROLLER_STATUS.AUTHENTICATED);
       if (shouldEmit) {
-        dispatchEvent(rootElement, "mpr-ui:auth:authenticated", {
+        dispatchEvent(rootElement, AUTHENTICATED_EVENT, {
           profile: profile,
         });
       }
@@ -5842,6 +5880,7 @@
         (state.status !== AUTH_CONTROLLER_STATUS.UNAUTHENTICATED ||
           state.profile !== null ||
           !hasEmittedUnauthenticated);
+      recentGoogleLinks.delete(state);
       state.profile = null;
       lastAuthenticatedSignature = null;
       updateDatasetFromProfile(null);
@@ -6454,11 +6493,23 @@
         );
       }
       var requestBody;
+      var pendingGoogleLink;
       try {
         requestBody = definition.body();
+        if (action === "google-link" && request.retainGoogleLink) {
+          pendingGoogleLink = {
+            userId: requireActionString(state.profile, "user_id", "mpr-ui.account.authenticated_user_required"),
+            providerId: requireGoogleLinkSubject(requestBody.google_id_token),
+          };
+        }
       } catch (error) {
         return Promise.reject(error);
       }
+      var recentGoogle = recentGoogleLinks.get(state);
+      var removesRecentLink = action === "unlink" && recentGoogle &&
+        requestBody.provider === AUTH_PROVIDER_IDS.GOOGLE && requestBody.provider_id === recentGoogle.providerId;
+      var changedGoogleLink = pendingGoogleLink || (removesRecentLink ? recentGoogle : null);
+      var accountActionLifecycle = lifecycleVersion;
       return postTAuthAction(
         definition.path,
         requestBody,
@@ -6481,9 +6532,23 @@
           );
           return publicChallengeResult;
         }
+        if (changedGoogleLink) {
+          requireCurrentAuthRecoveryLifecycle(accountActionLifecycle);
+          if (state.profile?.user_id !== changedGoogleLink.userId || payload.user_id !== changedGoogleLink.userId) {
+            throw createAuthRecoveryError(
+              AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+              "Google link action belongs to a different account",
+            );
+          }
+          if (pendingGoogleLink) {
+            recentGoogleLinks.set(state, pendingGoogleLink);
+          } else if (recentGoogleLinks.get(state) === changedGoogleLink) {
+            recentGoogleLinks.delete(state);
+          }
+        }
         markAuthenticated(payload);
         var updatedResult = Object.freeze({ action: action, status: "updated" });
-        dispatchEvent(rootElement, "mpr-ui:account:updated", updatedResult);
+        dispatchEvent(rootElement, ACCOUNT_UPDATED_EVENT, updatedResult);
         return updatedResult;
       }).catch(function handleAccountActionFailure(error) {
         if (error && error.code === AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE) {
@@ -6500,7 +6565,7 @@
       });
     }
 
-    function startGoogleLink(credentialResponse, nonceToken) {
+    function startGoogleLink(credentialResponse, nonceToken, retainGoogleLink) {
       if (!options.providers.google.enabled || !options.account) {
         return Promise.reject(
           createAuthConfigError(
@@ -6520,6 +6585,7 @@
       return performAccountAction("google-link", {
         credential: credentialResponse.credential,
         nonceToken: nonceToken,
+        retainGoogleLink: retainGoogleLink,
       });
     }
 
@@ -17520,6 +17586,7 @@
           this.__accountProviderActionCleanup = null;
           this.__accountAuthTarget = null;
           this.__accountAttempt = 0;
+          this.__accountPendingUnlinkUserId = null;
           this.__accountAuthEventHandler = this.__handleAccountAuthEvent.bind(this);
         }
         static get observedAttributes() {
@@ -17529,6 +17596,7 @@
             ACCOUNT_PANEL_ACTION_ATTRIBUTE,
             AUTH_COMPONENT_TARGET_ATTRIBUTE,
             ACCOUNT_PANEL_IDENTITIES_ATTRIBUTE,
+            ACCOUNT_PANEL_RECENT_GOOGLE_LINK_ATTRIBUTE,
             CHALLENGE_TOKEN_FRAGMENT_PARAMETER_ATTRIBUTE,
             "disabled",
           ];
@@ -17542,6 +17610,7 @@
         destroy() {
           disconnectAuthFormLocaleObserver(this);
           this.__accountAttempt += 1;
+          this.__accountPendingUnlinkUserId = null;
           challengeTokenForms.delete(this);
           this.__detachAccountAuthEvents();
           if (this.__accountForm && this.__accountSubmitHandler) {
@@ -17555,14 +17624,29 @@
           this.__accountProviderActionCleanup = null;
           clearNodeContents(this);
         }
-        __handleAccountAuthEvent() {
+        __handleAccountAuthEvent(event) {
+          if (
+            this.__accountPendingUnlinkUserId !== null &&
+            (event.type === ACCOUNT_UPDATED_EVENT ||
+              (event.type === AUTHENTICATED_EVENT &&
+                event.detail?.profile?.user_id === this.__accountPendingUnlinkUserId))
+          ) {
+            return;
+          }
+          if (
+            (event.type === ACCOUNT_UPDATED_EVENT || event.type === AUTH_OPTIONS_CHANGE_EVENT) &&
+            (this.getAttribute(ACCOUNT_PANEL_ACTION_ATTRIBUTE) !== "unlink" ||
+              !this.hasAttribute(ACCOUNT_PANEL_RECENT_GOOGLE_LINK_ATTRIBUTE))
+          ) {
+            return;
+          }
           this.__renderAccountPanel();
         }
         __detachAccountAuthEvents() {
           if (!this.__accountAuthTarget) {
             return;
           }
-          ["mpr-ui:auth:authenticated", "mpr-ui:auth:unauthenticated"].forEach(
+          ACCOUNT_PANEL_AUTH_EVENTS.forEach(
             (eventName) => {
               this.__accountAuthTarget.removeEventListener(
                 eventName,
@@ -17579,7 +17663,7 @@
             return;
           }
           this.__accountAuthTarget = authTarget;
-          ["mpr-ui:auth:authenticated", "mpr-ui:auth:unauthenticated"].forEach(
+          ACCOUNT_PANEL_AUTH_EVENTS.forEach(
             (eventName) => {
               authTarget.addEventListener(eventName, this.__accountAuthEventHandler);
             },
@@ -17591,6 +17675,7 @@
           }
           observeAuthFormLocale(this);
           this.__accountAttempt += 1;
+          this.__accountPendingUnlinkUserId = null;
           if (this.__accountForm && this.__accountSubmitHandler) {
             this.__accountForm.removeEventListener("submit", this.__accountSubmitHandler);
           }
@@ -17615,7 +17700,15 @@
           }
           var authContext;
           var identityOptions = Object.freeze([]);
+          var retainGoogleLink = this.hasAttribute(ACCOUNT_PANEL_RECENT_GOOGLE_LINK_ATTRIBUTE);
+          var unlinkGoogleLink;
           try {
+            if (retainGoogleLink && this.hasAttribute(ACCOUNT_PANEL_IDENTITIES_ATTRIBUTE)) {
+              throw createAuthComponentError(
+                "mpr-ui.account_panel.identity_sources_conflict",
+                "identities and unlink-recent-google-link are mutually exclusive",
+              );
+            }
             authContext = requireAuthComponentOptions(this, "account");
           } catch (error) {
             renderAuthComponentError(this, "data-mpr-account-panel-error", error);
@@ -17635,7 +17728,19 @@
             this.appendChild(unauthenticatedElement);
             return;
           }
-          if (action === "unlink") {
+          if (action === "unlink" && retainGoogleLink) {
+            unlinkGoogleLink = recentGoogleLinks.get(authContext.controller.state);
+            if (!unlinkGoogleLink) {
+              this.removeAttribute("data-mpr-account-panel-error");
+              this.setAttribute("data-mpr-account-panel-status", "empty");
+              return;
+            }
+            identityOptions = Object.freeze([Object.freeze({
+              provider: AUTH_PROVIDER_IDS.GOOGLE,
+              providerId: unlinkGoogleLink.providerId,
+              label: GOOGLE_LINK_LABEL,
+            })]);
+          } else if (action === "unlink") {
             try {
               identityOptions = parseAccountIdentityOptions(this);
             } catch (error) {
@@ -17664,14 +17769,18 @@
             if (currentAttempt !== accountElement.__accountAttempt) {
               return;
             }
-            setAuthFormStatus(
-              formElements,
-              "success",
-              authContext.labels.success,
-              hostDisabled,
-            );
-            accountElement.removeAttribute("data-mpr-account-panel-error");
-            accountElement.setAttribute("data-mpr-account-panel-status", "success");
+            if (unlinkGoogleLink) {
+              accountElement.__renderAccountPanel();
+            } else {
+              setAuthFormStatus(
+                formElements,
+                "success",
+                authContext.labels.success,
+                hostDisabled,
+              );
+              accountElement.removeAttribute("data-mpr-account-panel-error");
+              accountElement.setAttribute("data-mpr-account-panel-status", "success");
+            }
             dispatchEvent(accountElement, "mpr-ui:account-panel:status", {
               action: action,
               status: "success",
@@ -17682,6 +17791,7 @@
             if (currentAttempt !== accountElement.__accountAttempt) {
               return;
             }
+            accountElement.__accountPendingUnlinkUserId = null;
             var errorCode =
               error && error.code
                 ? error.code
@@ -17699,6 +17809,12 @@
               status: "error",
               code: errorCode,
             });
+            if (
+              unlinkGoogleLink && currentAttempt === accountElement.__accountAttempt &&
+              recentGoogleLinks.get(authContext.controller.state) !== unlinkGoogleLink
+            ) {
+              accountElement.__renderAccountPanel();
+            }
           }
 
           if (action === "google-link") {
@@ -17727,6 +17843,7 @@
                   return authContext.controller.startGoogleLink(
                     credentialResponse,
                     nonceToken,
+                    retainGoogleLink,
                   );
                 },
               },
@@ -17784,6 +17901,10 @@
             if (hostDisabled) {
               return;
             }
+            if (unlinkGoogleLink && recentGoogleLinks.get(authContext.controller.state) !== unlinkGoogleLink) {
+              accountElement.__renderAccountPanel();
+              return;
+            }
             var request;
             try {
               request = readAccountPanelRequest(
@@ -17816,6 +17937,9 @@
               return;
             }
             clearAuthFormSecrets(definition, formElements.inputs);
+            if (unlinkGoogleLink) {
+              accountElement.__accountPendingUnlinkUserId = unlinkGoogleLink.userId;
+            }
             setAuthFormStatus(
               formElements,
               "loading",
