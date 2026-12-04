@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Workspace · MPR UI</title>
+    <link rel="stylesheet" href="../mpr-ui.css" />
+    <link rel="stylesheet" href="./demo.css" />
+    <link rel="stylesheet" href="./entity-workspace.css" />
+    <script defer src="../mpr-ui.js"></script>
+    <script type="module" src="./demo.js"></script>
+    <script type="module" src="./entity-workspace.js"></script>
+  </head>
+  <body class="demo-site" data-demo-page="workspace">
+    <header class="demo-header" data-demo-header></header>
+
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Workspace</h1>
+        <p>Choose a playlist, filter or select its videos, and use Details to inspect an item.</p>
+      </header>
+
+      <p id="entity-demo-loading" class="entity-demo__notice" role="status">Loading the video library…</p>
+      <p id="entity-demo-error" class="entity-demo__notice" role="alert" hidden>The video library could not load its sample data.</p>
+
+      <section id="entity-demo-loaded" class="demo-panel entity-demo__workspace-shell" aria-label="Video library" hidden>
+        <mpr-workspace-layout
+          id="entity-demo-layout"
+          sidebar-width="11rem"
+          stacked-breakpoint="46rem"
+        >
+          <div slot="header" class="demo-panel-heading">
+            <div>
+              <h2>Video library</h2>
+              <p class="demo-muted">Sample data</p>
+            </div>
+
+            <button id="entity-demo-sidebar-toggle" type="button" class="demo-button" aria-expanded="true" aria-controls="entity-demo-sidebar">
+              Hide sections
+            </button>
+          </div>
+
+          <mpr-sidebar-nav
+            id="entity-demo-sidebar"
+            slot="sidebar"
+            label="Workspace sections"
+            variant="surface"
+          >
+            <div id="entity-demo-sidebar-items" class="entity-demo__sidebar-items"></div>
+          </mpr-sidebar-nav>
+
+          <div slot="content" class="entity-demo__workspace-content">
+            <mpr-entity-rail id="entity-demo-rail" label="Playlists" nav-step="400">
+              <div id="entity-demo-rail-items" class="entity-demo__rail-items"></div>
+            </mpr-entity-rail>
+
+            <mpr-entity-workspace id="entity-demo-workspace" selection-count="0">
+              <div slot="heading" id="entity-demo-heading" class="entity-demo__heading">
+                <p id="entity-demo-section-label" class="entity-demo__eyebrow"></p>
+
+                <div class="entity-demo__heading-row">
+                  <div>
+                    <h2 id="entity-demo-playlist-title" class="entity-demo__playlist-title"></h2>
+                    <p id="entity-demo-playlist-summary" class="entity-demo__playlist-summary"></p>
+                  </div>
+
+                  <button
+                    id="entity-demo-open-playlist"
+                    type="button"
+                    class="demo-button"
+                  >
+                    Playlist details
+                  </button>
+                </div>
+              </div>
+
+              <div slot="toolbar" id="entity-demo-toolbar" class="entity-demo__toolbar">
+                <p id="entity-demo-toolbar-copy" class="entity-demo__toolbar-copy"></p>
+
+                <div class="entity-demo__toolbar-meta">
+                  <span id="entity-demo-pagination" class="entity-demo__pill"></span>
+                  <span id="entity-demo-selection-pill" class="entity-demo__pill"></span>
+                </div>
+              </div>
+
+              <div slot="filters" id="entity-demo-filters" class="entity-demo__filters">
+                <label class="entity-demo__search">
+                  <span>Search loaded videos</span>
+                  <input
+                    id="entity-demo-search-input"
+                    type="search"
+                    placeholder="Filter by title, summary, or tag"
+                    autocomplete="off"
+                  />
+                </label>
+              </div>
+
+              <div
+                slot="bulk-actions"
+                id="entity-demo-bulk-actions"
+                class="entity-demo__bulk-actions"
+              >
+                <button id="entity-demo-clear-selection" type="button" class="demo-button">
+                  Clear selection
+                </button>
+                <button
+                  id="entity-demo-open-selected"
+                  type="button"
+                  class="demo-button"
+                >
+                  Details for first selected
+                </button>
+              </div>
+
+              <div slot="list" id="entity-demo-video-list" class="entity-demo__video-list"></div>
+
+              <div slot="empty" id="entity-demo-empty" class="entity-demo__empty-state">
+                <p id="entity-demo-empty-title" class="entity-demo__empty-title"></p>
+                <p id="entity-demo-empty-copy" class="entity-demo__empty-copy"></p>
+              </div>
+            </mpr-entity-workspace>
+          </div>
+        </mpr-workspace-layout>
+      </section>
+
+      <p class="entity-demo__references">
+        <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#entity-workspace-primitives">Workspace component reference</a>
+        <a href="./entity-workspace.json">Sample data</a>
+      </p>
+    </main>
+
+    <mpr-detail-drawer id="entity-demo-drawer" heading="Details">
+      <div slot="header-actions" id="entity-demo-drawer-actions"></div>
+      <div slot="body" id="entity-demo-drawer-body"></div>
+    </mpr-detail-drawer>
+
+    <footer class="demo-footer" data-demo-footer></footer>
+  </body>
+</html>
