@@ -99,15 +99,14 @@ This test does not qualify certificate verification or external SMTP providers.
 
 ## Canonical browser contract
 
-The Authentication page mounts the selected owner for Sign-in or Account and loads the live assets in this order:
+The Authentication document includes `mpr-ui.css` and a `data-mpr-ui-bundle-src` marker. Sign-in and Account start in this order.
 
-1. `mpr-ui.css`
-2. Google Identity Services when Google is enabled
-3. js-yaml
-4. `mpr-ui-config.js`
-5. the `data-mpr-ui-bundle-src` marker
+1. The demo mounts the selected header or standalone owner with `data-config-url="./config-ui.yaml"`, then loads `mpr-ui-config.js`.
+2. The config loader loads js-yaml when needed, reads the YAML, and applies the selected environment’s validated provider map to the owner and its forms.
+3. The config loader loads the bundle referenced by the marker. The bundle requests Google Identity Services when it mounts an enabled Google control.
 
-The owner is `<mpr-header data-config-url="./config-ui.yaml">` or `<mpr-login-button data-config-url="./config-ui.yaml">`. The loader validates the selected environment, applies one `auth-config` provider map to related components, and then loads the bundle. The provider preview loads the bundle directly.
+The Providers preview loads the bundle directly to render the chooser.
+The live owners declare `data-allow-unconfigured-origin`. If the YAML has no environment for the page’s origin, the config loader leaves the bundle unloaded and the demo shows Static preview. Config errors keep their normal error handling.
 
 The browser does not load a direct TAuth client and does not issue app-owned password requests.
 
@@ -200,7 +199,7 @@ It also shows all six `<mpr-account-panel>` actions:
 
 Every form uses `auth-target="#demo-auth-owner"`. The selected header or standalone owner handles credential requests. Pingwin delivery links lead to the matching form, which reads and clears the challenge fragment. Public events and diagnostics remain token-free.
 
-The unlink form requires the host application to supply canonical linked sign-in methods. The demo session provides profile details. See the [account panel reference](custom-elements.md#mpr-account-panel) for the identity format.
+To try unlinking, sign in with a demo account, select **Link Google**, and complete linking. On the same Account page, select **Remove a sign-in method** and remove the confirmed Google method. The demo keeps this choice for the current page visit. See the [account panel reference](custom-elements.md#mpr-account-panel) for host-provided identity lists.
 
 The header and standalone auth owner also show sign-in and account-creation tabs in the owned email panel. The tabs use the configured password endpoints on the same controller.
 
