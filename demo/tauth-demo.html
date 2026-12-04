@@ -75,7 +75,7 @@
       </template>
 
       <template id="auth-live-template">
-        <section class="demo-panel" data-auth-live aria-labelledby="auth-live-title">
+        <section class="demo-panel" data-auth-live aria-labelledby="auth-live-title" hidden>
           <header class="demo-panel-heading">
             <h2 id="auth-live-title" data-auth-title></h2>
             <span class="demo-muted">Live TAuth</span>
@@ -83,7 +83,7 @@
 
           <div class="auth-demo-columns">
             <div class="demo-panel-body auth-demo-stack">
-              <nav class="demo-controls" aria-label="Sign-in placement">
+              <nav class="demo-controls" data-auth-placement aria-label="Sign-in placement">
                 <a class="demo-button" data-auth-surface="header">Header</a>
                 <a class="demo-button" data-auth-surface="standalone">Standalone</a>
               </nav>
@@ -108,6 +108,7 @@
         <mpr-header
           id="demo-auth-owner"
           data-config-url="./config-ui.yaml"
+          data-allow-unconfigured-origin
           brand-label="Video library"
           sticky="false"
           sign-out-label="Sign out"
@@ -121,6 +122,7 @@
           <mpr-login-button
             id="demo-auth-owner"
             data-config-url="./config-ui.yaml"
+            data-allow-unconfigured-origin
             button-text="signin_with"
             button-size="medium"
           ></mpr-login-button>
@@ -154,9 +156,9 @@
             <option value="disable">Disable account</option>
           </select>
         </label>
-        <mpr-account-panel action="password-change" auth-target="#demo-auth-owner"></mpr-account-panel>
-        <p class="demo-muted auth-demo-unlink-guidance">
-          The host application must supply the linked sign-in methods available for removal.
+        <mpr-account-panel action="password-change" auth-target="#demo-auth-owner" unlink-recent-google-link></mpr-account-panel>
+        <p class="demo-muted auth-demo-unlink-guidance" role="status">
+          Link Google on this page to make it available for removal.
         </p>
         <p class="demo-muted auth-demo-link-guidance">
           After Apple sign-in, follow the original verification link again.

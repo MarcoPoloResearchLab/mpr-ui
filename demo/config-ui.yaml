@@ -37,7 +37,6 @@ environments:
         googleLinkPath: "/auth/account/google/link"
         unlinkPath: "/auth/account/unlink"
         disablePath: "/auth/account/disable"
-
   # Local development with gHTTP serving the repository root over HTTP.
   - description: "Local TAuth demo"
     origins:
@@ -73,24 +72,3 @@ environments:
         googleLinkPath: "/auth/account/google/link"
         unlinkPath: "/auth/account/unlink"
         disablePath: "/auth/account/disable"
-
-  # Contract-only local origin for an Apple-only tenant profile.
-  - description: "Apple-only local profile"
-    origins:
-      - "http://127.0.0.1:4178"
-      - "http://localhost:4178"
-    auth:
-      tauthUrl: ""
-      tenantId: "mpr-sites"
-      logoutPath: "/auth/logout"
-      sessionPath: "/auth/session"
-      providers:
-        google:
-          enabled: false
-        apple:
-          enabled: true
-          startPath: "/auth/apple/start"
-          returnTo: "current-url"
-          label: "Sign in with Apple"
-        password:
-          enabled: false

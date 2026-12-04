@@ -94,12 +94,11 @@
 }
 
 .auth-demo-unlink-guidance,
-.auth-demo-link-guidance,
-mpr-account-panel[action="unlink"][data-mpr-account-panel-error="mpr-ui.account_panel.identities_required"] {
+.auth-demo-link-guidance {
   display: none;
 }
 
-mpr-account-panel[action="unlink"] ~ .auth-demo-unlink-guidance,
+mpr-account-panel[action="unlink"][data-mpr-account-panel-status="empty"] ~ .auth-demo-unlink-guidance,
 [data-auth-live]:has(#demo-auth-owner[data-mpr-auth-status="unauthenticated"] [data-mpr-auth-action="apple"])
   mpr-account-panel[action="password-link-verify"][token-fragment-parameter] ~ .auth-demo-link-guidance {
   display: block;

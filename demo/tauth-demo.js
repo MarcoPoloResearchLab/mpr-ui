@@ -6,7 +6,6 @@ import {
   AUTH_DEMO_TEXT,
   AUTH_SURFACE,
   AUTH_VIEW,
-  LIVE_AUTH_ORIGINS,
   createAuthDemoLink,
   readAuthDemoRoute,
 } from './auth-constants.js';
@@ -129,7 +128,11 @@ function mountFlow(host, route, flow) {
 function mountLiveDemo(host, route, flow) {
   mountTemplate(host, 'auth-live-template');
   requireElement(host, '[data-auth-title]').textContent = flow.title;
-  configureNavigation(host, 'surface', route.surface, (surface) => createAuthDemoLink(route.view, surface));
+  const placement = requireElement(host, '[data-auth-placement]');
+  placement.hidden = route.challenge !== null;
+  if (!placement.hidden) {
+    configureNavigation(placement, 'surface', route.surface, (surface) => createAuthDemoLink(route.view, surface));
+  }
 
   mountTemplate(requireElement(host, '[data-auth-owner-slot]'), 'auth-owner-' + route.surface);
   const owner = requireElement(host, AUTH_OWNER_SELECTOR);
@@ -166,18 +169,17 @@ async function initAuthDemo() {
   }
 
   const flow = AUTH_LIVE_FLOWS[route.view];
-  if (!LIVE_AUTH_ORIGINS.some((origin) => origin === window.location.origin)) {
+  mountLiveDemo(host, route, flow);
+  await loadScript(AUTH_DEMO_ASSET.CONFIG_LOADER);
+  const { MPRUI } = /** @type {Window & typeof globalThis & {
+    MPRUI: { whenAutoOrchestrationReady: () => Promise<void | false> }
+  }} */ (window);
+  if (await MPRUI.whenAutoOrchestrationReady() === false) {
     mountTemplate(host, 'auth-preview-limit');
     requireElement(host, '[data-auth-title]').textContent = flow.title;
     return;
   }
-
-  mountLiveDemo(host, route, flow);
-  await loadScript(AUTH_DEMO_ASSET.CONFIG_LOADER);
-  const { MPRUI } = /** @type {Window & typeof globalThis & {
-    MPRUI: { whenAutoOrchestrationReady: () => Promise<void> }
-  }} */ (window);
-  await MPRUI.whenAutoOrchestrationReady();
+  requireElement(host, '[data-auth-live]').hidden = false;
 }
 
 initAuthDemo().catch((error) => {

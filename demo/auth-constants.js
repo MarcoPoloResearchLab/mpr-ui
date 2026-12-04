@@ -30,13 +30,6 @@ export const AUTH_DEMO_ASSET = Object.freeze({
   CONFIG_LOADER: '../mpr-ui-config.js',
 });
 
-export const LIVE_AUTH_ORIGINS = Object.freeze([
-  'https://ui.mprlab.com',
-  'http://localhost:4443',
-  'http://127.0.0.1:4443',
-  'http://computercat.tyemirov.net:4443',
-]);
-
 export const AUTH_DEMO_EVENT = Object.freeze({
   STATUS_CHANGED: 'mpr-ui:auth:status-change',
   PASSWORD_MODE_CHANGED: 'mpr-ui:password-auth:mode-change',
