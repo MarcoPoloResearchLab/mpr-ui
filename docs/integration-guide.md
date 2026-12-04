@@ -530,10 +530,9 @@ The README records their publication status.
 
 ## Demo coverage
 
-- [`../index.html`](../index.html) displays Google, Apple, and email actions from one provider map and uses the shared sectioned footer.
-- [`../demo/tauth-demo.html`](../demo/tauth-demo.html) contains every password mode, every account action, and safe auth diagnostics on one controller.
-- [`../demo/standalone.html`](../demo/standalone.html) shows the standalone auth owner and authenticated user menu.
-- [`../demo/auth-provider-chooser.html`](../demo/auth-provider-chooser.html) shows provider-intent variants without claiming authenticated state.
-- [`../demo/components.html`](../demo/components.html) shows shell and content primitives, both dropdown placements, and all section modes.
+- The [overview](../index.html) links to the three demos and previews the video workspace.
+- [Components](../demo/components.html) shows navigation, appearance, and content primitives, including both dropdown placements and all section modes.
+- [Workspace](../demo/entity-workspace.html) uses local sample data to exercise browsing, selection, pagination, and the detail drawer.
+- [Authentication](../demo/tauth-demo.html) previews provider intent events. Its Sign-in and Account views run the selected header or standalone owner with password modes, account actions, a user menu, and diagnostics.
 
-The static preview can display the Apple action without Apple credentials. A live Apple completion additionally requires TAuth deployment configuration, an Apple-registered origin and callback, and the deployment-owned credentials.
+The Providers view shows Apple in the chooser. Completing Apple sign-in requires TAuth deployment configuration, an Apple-registered origin and callback, and the deployment-owned credentials.

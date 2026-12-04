@@ -6,111 +6,115 @@ const LOCAL_DEMO_BASE_URL = 'http://127.0.0.1:4177';
 const DEMO_BASE_URL = (
   process.env.MPR_UI_DEMO_BASE_URL || LOCAL_DEMO_BASE_URL
 ).replace(/\/$/, '');
+const DEMO_ORIGIN = new URL(DEMO_BASE_URL).origin;
 const MAX_DOCUMENT_OVERFLOW_PIXELS = 1;
-const MAX_HEADING_FONT_SIZE_PIXELS = 32;
+const MAX_HEADING_FONT_SIZE_PIXELS = 36;
 const MAX_CONTROL_HEIGHT_PIXELS = 48;
 const MAX_PANEL_RADIUS_PIXELS = 12;
-const GOOGLE_NONCE_PATH = '/auth/nonce';
 
-test('review: demo servers expose public assets without private repository files', async ({ request }) => {
-  for (const privatePath of ['/.env.tauth.example', '/demo/tauth-config.yaml', '/demo/bootstrap_pinguin.py', '/.git/config']) {
-    const response = await request.get(DEMO_BASE_URL + privatePath);
-    expect(response.status(), privatePath).toBe(404);
+const DEMO_ROUTES = Object.freeze([
+  { name: 'Overview', path: '/', currentLink: 'MPR UI' },
+  { name: 'Components', path: '/demo/components.html', currentLink: 'Components' },
+  { name: 'Workspace', path: '/demo/entity-workspace.html', currentLink: 'Workspace' },
+  { name: 'Authentication', path: '/demo/tauth-demo.html', currentLink: 'Authentication' },
+]);
+const RETIRED_ROUTES = Object.freeze([
+  '/demo/auth-provider-chooser.html',
+  '/demo/standalone.html',
+]);
+const VIEWPORTS = Object.freeze([
+  { name: 'desktop', width: 1440, height: 1000 },
+  { name: 'phone', width: 390, height: 844 },
+]);
+const NAVIGATION_LINKS = Object.freeze(['Components', 'Workspace', 'Authentication', 'Docs']);
+const FOUR_POINT_SELECTIONS = Object.freeze([
+  { position: 'topLeft', xRatio: 0.25, yRatio: 0.25 },
+  { position: 'topRight', xRatio: 0.75, yRatio: 0.25 },
+  { position: 'bottomLeft', xRatio: 0.25, yRatio: 0.75 },
+  { position: 'bottomRight', xRatio: 0.75, yRatio: 0.75 },
+]);
+
+test('demo servers expose the four public routes and keep private files outside the site', async ({ request }) => {
+  for (const pathname of [
+    '/.env.tauth.example',
+    '/demo/tauth-config.yaml',
+    '/demo/bootstrap_pinguin.py',
+    '/.git/config',
+    ...RETIRED_ROUTES,
+  ]) {
+    const response = await request.get(DEMO_BASE_URL + pathname);
+    expect(response.status(), pathname).toBe(404);
   }
-  for (const publicPath of ['/', '/mpr-ui.js', '/demo/config-ui.yaml', '/docs/custom-elements.md']) {
-    const response = await request.get(DEMO_BASE_URL + publicPath);
-    expect(response.status(), publicPath).toBe(200);
+  for (const pathname of [
+    ...DEMO_ROUTES.map((route) => route.path),
+    '/mpr-ui.js',
+    '/demo/config-ui.yaml',
+    '/docs/custom-elements.md',
+  ]) {
+    const response = await request.get(DEMO_BASE_URL + pathname);
+    expect(response.status(), pathname).toBe(200);
   }
 });
 
-const DEMO_ROUTES = Object.freeze([
-  Object.freeze({
-    name: 'demo hub',
-    path: '/',
-    primarySelector: '[data-layout-section="hero-title"]',
-  }),
-  Object.freeze({
-    name: 'component gallery',
-    path: '/demo/components.html',
-    primarySelector: '.component-gallery',
-  }),
-  Object.freeze({
-    name: 'provider chooser',
-    path: '/demo/auth-provider-chooser.html',
-    primarySelector: '.provider-demo',
-  }),
-  Object.freeze({
-    name: 'TAuth flow',
-    path: '/demo/tauth-demo.html',
-    primarySelector: 'main',
-  }),
-  Object.freeze({
-    name: 'standalone auth',
-    path: '/demo/standalone.html',
-    primarySelector: 'main',
-  }),
-  Object.freeze({
-    name: 'entity workspace',
-    path: '/demo/entity-workspace.html?entity-demo-docker=2',
-    primarySelector: '#entity-demo-layout',
-  }),
-]);
+test.describe('F010: public demos share the compact MPR shell', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/*', (route) => {
+      const { origin, pathname } = new URL(route.request().url());
+      return origin === DEMO_ORIGIN && !pathname.startsWith('/auth/')
+        ? route.continue()
+        : route.abort();
+    });
+  });
 
-const VIEWPORTS = Object.freeze([
-  Object.freeze({ name: 'desktop', width: 1440, height: 1000 }),
-  Object.freeze({ name: 'phone', width: 390, height: 844 }),
-]);
-
-const FOUR_MODE_FOOTER_ROUTES = Object.freeze([
-  Object.freeze({ name: 'demo hub', path: '/' }),
-  Object.freeze({ name: 'provider chooser', path: '/demo/auth-provider-chooser.html' }),
-  Object.freeze({ name: 'TAuth flow', path: '/demo/tauth-demo.html' }),
-  Object.freeze({ name: 'standalone auth', path: '/demo/standalone.html' }),
-  Object.freeze({
-    name: 'entity workspace',
-    path: '/demo/entity-workspace.html?entity-demo-docker=2',
-  }),
-]);
-
-const FOUR_POINT_SELECTIONS = Object.freeze([
-  Object.freeze({ mode: 'default-light', xRatio: 0.25, yRatio: 0.25 }),
-  Object.freeze({ mode: 'sunrise-light', xRatio: 0.75, yRatio: 0.25 }),
-  Object.freeze({ mode: 'default-dark', xRatio: 0.25, yRatio: 0.75 }),
-  Object.freeze({ mode: 'forest-dark', xRatio: 0.75, yRatio: 0.75 }),
-]);
-
-test.describe('F010: public demos keep the compact MPR visual contract', () => {
   for (const demoRoute of DEMO_ROUTES) {
     for (const viewport of VIEWPORTS) {
-      test(`${demoRoute.name} fits the ${viewport.name} viewport`, async ({ page }) => {
+      test(demoRoute.name + ' fits the ' + viewport.name + ' viewport', async ({ page }) => {
         const pageErrors = [];
         const failedLocalResponses = [];
-        await page.route(`**${GOOGLE_NONCE_PATH}`, async (route) => {
-          await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ nonce: 'visual-contract-google-nonce' }),
-          });
-        });
-        page.on('pageerror', (error) => {
-          pageErrors.push(error.message);
-        });
+        const authRequests = [];
+        page.on('pageerror', (error) => pageErrors.push(error.message));
         page.on('response', (response) => {
-          const responseUrl = new URL(response.url());
-          if (
-            responseUrl.origin === new URL(DEMO_BASE_URL).origin &&
-            response.status() >= 400
-          ) {
-            failedLocalResponses.push(`${response.status()} ${responseUrl.pathname}`);
+          const { origin, pathname } = new URL(response.url());
+          if (origin === DEMO_ORIGIN && response.status() >= 400) {
+            failedLocalResponses.push(response.status() + ' ' + pathname);
+          }
+        });
+        page.on('request', (request) => {
+          const { origin, pathname } = new URL(request.url());
+          if (pathname.startsWith('/auth/') || origin === 'https://accounts.google.com') {
+            authRequests.push(request.url());
           }
         });
 
         await page.setViewportSize(viewport);
-        await page.goto(`${DEMO_BASE_URL}${demoRoute.path}`, {
-          waitUntil: 'domcontentloaded',
-        });
-        await expect(page.locator(demoRoute.primarySelector)).toBeVisible();
-        await page.waitForFunction(() => Boolean(customElements.get('mpr-header')));
+        await page.goto(DEMO_BASE_URL + demoRoute.path, { waitUntil: 'load' });
+        const header = page.locator('header[data-demo-header]');
+        const navigation = header.getByRole('navigation', { name: 'Demo suite' });
+        await expect(navigation.getByRole('link')).toHaveText([...NAVIGATION_LINKS]);
+        for (const name of NAVIGATION_LINKS) {
+          await expect(navigation.getByRole('link', { name, exact: true })).toBeInViewport({ ratio: 1 });
+        }
+        await expect(header.getByRole('link', { name: 'MPR UI', exact: true })).toBeInViewport();
+        await expect(header.getByRole('link', { name: demoRoute.currentLink, exact: true }))
+          .toHaveAttribute('aria-current', 'page');
+        const main = page.locator('#demo-main');
+        await expect(main.getByRole('heading', { level: 1 })).toBeVisible();
+        const headerFrame = await header.locator('.demo-frame').boundingBox();
+        const mainFrame = await main.boundingBox();
+        if (!headerFrame || !mainFrame) {
+          throw new Error('Shared layout geometry is unavailable');
+        }
+        expect(mainFrame.x).toBeCloseTo(headerFrame.x, 0);
+        expect(mainFrame.width).toBeCloseTo(headerFrame.width, 0);
+        if (demoRoute.name === 'Workspace') {
+          await expect(main.locator('[data-demo-video-id]').first()).toBeVisible();
+        }
+        if (demoRoute.name === 'Authentication') {
+          await expect(main.locator('mpr-auth-provider-chooser [data-mpr-auth-provider="email"]')).toBeVisible();
+        }
+        const footer = page.locator('footer[data-demo-footer]');
+        await expect(footer.getByRole('link', { name: 'View source', exact: true })).toBeVisible();
+        await expect(footer).toHaveCSS('position', 'static');
 
         const visualMetrics = await page.evaluate(() => {
           const visibleButtons = Array.from(document.querySelectorAll('button')).filter(
@@ -120,47 +124,22 @@ test.describe('F010: public demos keep the compact MPR visual contract', () => {
               return style.display !== 'none' && style.visibility !== 'hidden' && rect.height > 0;
             },
           );
-          const panelCandidates = Array.from(
-            document.querySelectorAll(
-              'section, article, [class*="__card"], [class*="__example"], [class*="__panel"]',
-            ),
-          ).filter((panelElement) => {
-            const style = window.getComputedStyle(panelElement);
-            const rect = panelElement.getBoundingClientRect();
-            return style.display !== 'none' && style.visibility !== 'hidden' && rect.height > 0;
-          });
-          const headingElement = document.querySelector('h1');
+          const headingElement = document.querySelector('#demo-main h1');
+          if (!headingElement) {
+            throw new Error('Demo heading is unavailable');
+          }
           const bodyStyle = window.getComputedStyle(document.body);
-          const footerElement = document.querySelector('footer.mpr-footer');
-
+          const panels = Array.from(document.querySelectorAll('#demo-main section, #demo-main article'));
           return {
             viewportWidth: window.innerWidth,
             documentWidth: document.documentElement.scrollWidth,
             bodyWidth: document.body.scrollWidth,
             bodyBackgroundImage: bodyStyle.backgroundImage,
             bodyBackgroundColor: bodyStyle.backgroundColor,
-            headingFontSize: headingElement
-              ? Number.parseFloat(window.getComputedStyle(headingElement).fontSize)
-              : 0,
-            maximumButtonHeight: visibleButtons.reduce(
-              (maximumHeight, buttonElement) =>
-                Math.max(maximumHeight, buttonElement.getBoundingClientRect().height),
-              0,
-            ),
-            maximumButtonWidth: visibleButtons.reduce(
-              (maximumWidth, buttonElement) =>
-                Math.max(maximumWidth, buttonElement.getBoundingClientRect().width),
-              0,
-            ),
-            maximumPanelRadius: panelCandidates.reduce((maximumRadius, panelElement) => {
-              const radius = Number.parseFloat(
-                window.getComputedStyle(panelElement).borderTopLeftRadius,
-              );
-              return Math.max(maximumRadius, Number.isFinite(radius) ? radius : 0);
-            }, 0),
-            footerPosition: footerElement
-              ? window.getComputedStyle(footerElement).position
-              : null,
+            headingFontSize: Number.parseFloat(window.getComputedStyle(headingElement).fontSize),
+            maximumButtonHeight: Math.max(0, ...visibleButtons.map((button) => button.getBoundingClientRect().height)),
+            maximumButtonWidth: Math.max(0, ...visibleButtons.map((button) => button.getBoundingClientRect().width)),
+            maximumPanelRadius: Math.max(0, ...panels.map((panel) => Number.parseFloat(window.getComputedStyle(panel).borderTopLeftRadius))),
           };
         });
 
@@ -172,62 +151,102 @@ test.describe('F010: public demos keep the compact MPR visual contract', () => {
         );
         expect(visualMetrics.bodyBackgroundImage).toBe('none');
         expect(visualMetrics.bodyBackgroundColor).toBe('rgb(15, 17, 20)');
-        expect(visualMetrics.headingFontSize).toBeGreaterThan(0);
-        expect(visualMetrics.headingFontSize).toBeLessThanOrEqual(
-          MAX_HEADING_FONT_SIZE_PIXELS,
-        );
-        expect(visualMetrics.maximumButtonHeight).toBeLessThanOrEqual(
-          MAX_CONTROL_HEIGHT_PIXELS,
-        );
-        expect(visualMetrics.maximumButtonWidth).toBeLessThanOrEqual(
-          visualMetrics.viewportWidth,
-        );
-        expect(visualMetrics.maximumPanelRadius).toBeLessThanOrEqual(
-          MAX_PANEL_RADIUS_PIXELS,
-        );
-        expect(visualMetrics.footerPosition).toBe('static');
+        expect(visualMetrics.headingFontSize).toBeLessThanOrEqual(MAX_HEADING_FONT_SIZE_PIXELS);
+        expect(visualMetrics.maximumButtonHeight).toBeLessThanOrEqual(MAX_CONTROL_HEIGHT_PIXELS);
+        expect(visualMetrics.maximumButtonWidth).toBeLessThanOrEqual(visualMetrics.viewportWidth);
+        expect(visualMetrics.maximumPanelRadius).toBeLessThanOrEqual(MAX_PANEL_RADIUS_PIXELS);
+        expect(authRequests).toEqual([]);
         expect(pageErrors).toEqual([]);
         expect(failedLocalResponses).toEqual([]);
       });
     }
   }
 
-  test('interactive examples expose their intended states', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
+  test('the phone navigation connects the four pages by keyboard', async ({ page }) => {
+    await page.setViewportSize(VIEWPORTS[1]);
+    await page.goto(DEMO_BASE_URL + '/');
+    const header = page.locator('header[data-demo-header]');
+    for (const destination of [...DEMO_ROUTES.slice(1), DEMO_ROUTES[0]]) {
+      const link = header.getByRole('link', { name: destination.currentLink, exact: true });
+      await link.focus();
+      await expect(link).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(DEMO_BASE_URL + destination.path);
+    }
+  });
 
-    await page.goto(`${DEMO_BASE_URL}/`, { waitUntil: 'domcontentloaded' });
-    const footerTrigger = page.locator(
-      '[data-mpr-footer="dropdown"] [data-mpr-dropdown="trigger"]',
-    );
+  test('the component gallery demonstrates menu placement, section disclosure, and footer menus', async ({ page }) => {
+    await page.goto(DEMO_BASE_URL + '/demo/components.html');
+    const placement = page.getByLabel('Placement', { exact: true });
+    const dropdown = page.locator('#gallery-dropdown');
+    const trigger = dropdown.locator('[data-mpr-dropdown="trigger"]');
+    const panel = dropdown.locator('[data-mpr-dropdown="panel"]');
+
+    for (const value of ['bottom', 'top']) {
+      await placement.selectOption(value);
+      await expect(dropdown).toHaveAttribute('data-mpr-dropdown-placement', value);
+      await trigger.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+      await trigger.click();
+      await expect(panel).toBeVisible();
+      const disclosureButtons = panel.locator('[data-mpr-dropdown="section-trigger"]');
+      await expect(disclosureButtons.and(page.locator('[aria-expanded="true"]'))).toHaveCount(1);
+      const collapsedSection = disclosureButtons.and(page.locator('[aria-expanded="false"]'));
+      await expect(collapsedSection).toHaveCount(1);
+      await expect(panel.locator('[data-mpr-dropdown="section"]')).toHaveCount(3);
+      await collapsedSection.click();
+      await expect(disclosureButtons.and(page.locator('[aria-expanded="true"]'))).toHaveCount(2);
+      const triggerBox = await trigger.boundingBox();
+      const panelBox = await panel.boundingBox();
+      if (!triggerBox || !panelBox) {
+        throw new Error('Menu placement geometry is unavailable');
+      }
+      if (value === 'top') {
+        expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(triggerBox.y);
+      } else {
+        expect(panelBox.y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
+      }
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(trigger).toBeFocused();
+    }
+
+    const footer = page.locator('#gallery-footer');
+    const footerTrigger = footer.locator('[data-mpr-footer="dropdown"] [data-mpr-dropdown="trigger"]');
     await footerTrigger.click();
-    await expect(
-      page.locator('[data-mpr-footer="dropdown"] [data-mpr-dropdown="panel"]'),
-    ).toBeVisible();
+    await expect(footer.locator('[data-mpr-footer="dropdown"] [data-mpr-dropdown="panel"]')).toBeVisible();
+  });
 
-    await page.goto(`${DEMO_BASE_URL}/demo/components.html`, {
-      waitUntil: 'domcontentloaded',
-    });
-    const componentMenuTrigger = page.locator(
-      '#gallery-dropdown-bottom [data-mpr-dropdown="trigger"]',
-    );
-    await componentMenuTrigger.click();
-    await expect(
-      page.locator('#gallery-dropdown-bottom [data-mpr-dropdown="panel"]'),
-    ).toBeVisible();
+  test('the Authentication preview switches provider variants and emits intent', async ({ page }) => {
+    await page.goto(DEMO_BASE_URL + '/demo/tauth-demo.html');
+    const chooser = page.locator('#provider-demo-all');
+    const variant = page.locator('[data-auth-provider-variant]');
+    for (const layout of [
+      { option: 'icon-row', providers: ['apple', 'google', 'email'] },
+      { option: 'google-only', providers: ['google'] },
+      { option: 'google-email', providers: ['google', 'email'] },
+      { option: 'stack', providers: ['apple', 'google', 'email'] },
+    ]) {
+      await variant.selectOption(layout.option);
+      await expect(chooser.locator('[data-mpr-auth-provider]')).toHaveCount(layout.providers.length);
+      for (const provider of layout.providers) {
+        await expect(chooser.locator('[data-mpr-auth-provider="' + provider + '"]')).toBeVisible();
+      }
+      if (layout.option === 'icon-row') {
+        await expect(chooser).toHaveAttribute('variant', 'icon-row');
+      }
+    }
+    const eventLog = page.locator('#provider-demo-event-log');
+    for (const provider of ['apple', 'google', 'email']) {
+      await chooser.locator('[data-mpr-auth-provider="' + provider + '"]').click();
+      await expect(eventLog).toContainText(new RegExp('mpr-auth-provider:select[^\\n]*' + provider, 'i'));
+    }
+    await expect(chooser.locator('[data-mpr-auth-provider-chooser="email-panel"]')).toBeVisible();
+  });
 
-    await page.goto(`${DEMO_BASE_URL}/demo/auth-provider-chooser.html`, {
-      waitUntil: 'domcontentloaded',
-    });
-    const allProviderChooser = page.locator('#provider-demo-all');
-    await allProviderChooser.locator('[data-mpr-auth-provider="email"]').click();
-    await expect(
-      allProviderChooser.locator('[data-mpr-auth-provider-chooser="email-panel"]'),
-    ).toBeVisible();
-
-    await page.goto(
-      `${DEMO_BASE_URL}/demo/entity-workspace.html?entity-demo-docker=2`,
-      { waitUntil: 'domcontentloaded' },
-    );
+  test('the featured workspace opens directly and shows video details', async ({ page }) => {
+    await page.goto(DEMO_BASE_URL + '/');
+    await page.getByRole('link', { name: 'Try the workspace' }).click();
+    await expect(page).toHaveURL(DEMO_BASE_URL + '/demo/entity-workspace.html');
     await page.locator('[data-demo-video-action="details"]').first().click();
     const detailDrawer = page.locator('#entity-demo-drawer');
     await expect(detailDrawer).toHaveAttribute('data-mpr-detail-drawer-open', 'true');
@@ -239,54 +258,49 @@ test.describe('F010: public demos keep the compact MPR visual contract', () => {
       drawerMetrics.viewportWidth + MAX_DOCUMENT_OVERFLOW_PIXELS,
     );
   });
-});
 
-test.describe('B056: four-mode demo footers use four-point controls', () => {
-  for (const demoRoute of FOUR_MODE_FOOTER_ROUTES) {
-    for (const viewport of VIEWPORTS) {
-      test(`${demoRoute.name} exposes four points at ${viewport.name} width`, async ({ page }) => {
-        await page.setViewportSize(viewport);
-        await page.goto(`${DEMO_BASE_URL}${demoRoute.path}`, {
-          waitUntil: 'domcontentloaded',
+  for (const viewport of VIEWPORTS) {
+    test('the scoped theme specimen exposes four working quadrant points on ' + viewport.name, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto(DEMO_BASE_URL + '/demo/components.html');
+      await page.getByLabel('Theme control', { exact: true }).selectOption('quadrant');
+      const toggleHost = page.locator('#gallery-theme-toggle');
+      await expect(toggleHost).toHaveAttribute('data-mpr-theme-toggle-variant', 'square');
+      const control = toggleHost.locator('button[data-mpr-theme-toggle="control"][data-variant="square"]');
+      const grid = control.locator('[data-mpr-theme-toggle="grid"]');
+      const points = grid.locator('[data-mpr-theme-toggle="quad"]');
+      await expect(control).toBeVisible();
+      await expect(points).toHaveCount(4);
+      await expect(points.and(page.locator('[data-quad-enabled="true"]'))).toHaveCount(4);
+
+      // Read the four named modes from the specimen's public configuration.
+      const themeConfigSource = await toggleHost.getAttribute('theme-config');
+      if (!themeConfigSource) {
+        throw new Error('Theme preview configuration is unavailable');
+      }
+      const { control: themeControl } = JSON.parse(themeConfigSource);
+      expect(themeControl.kind).toBe('quadrant');
+      expect(new Set(Object.values(themeControl.choices)).size).toBe(4);
+
+      await control.scrollIntoViewIfNeeded();
+      const controlBox = await control.boundingBox();
+      const gridBox = await grid.boundingBox();
+      if (!controlBox || !gridBox) {
+        throw new Error('Theme control geometry is unavailable');
+      }
+
+      for (const selection of FOUR_POINT_SELECTIONS) {
+        const selectedMode = themeControl.choices[selection.position];
+        await control.click({
+          position: {
+            x: gridBox.x - controlBox.x + gridBox.width * selection.xRatio,
+            y: gridBox.y - controlBox.y + gridBox.height * selection.yRatio,
+          },
         });
-        await page.waitForFunction(() => Boolean(customElements.get('mpr-footer')));
-
-        const toggleHost = page.locator(
-          'mpr-footer [data-mpr-footer="theme-toggle"]',
-        );
-        const control = toggleHost.locator(
-          'button[data-mpr-theme-toggle="control"][data-variant="square"]',
-        );
-        const grid = control.locator('[data-mpr-theme-toggle="grid"]');
-        const points = grid.locator('[data-mpr-theme-toggle="quad"]');
-
-        await expect(toggleHost).toHaveAttribute(
-          'data-mpr-theme-toggle-variant',
-          'square',
-        );
-        await expect(control).toBeVisible();
-        await expect(points).toHaveCount(4);
-        for (const point of await points.all()) {
-          await expect(point).toHaveAttribute('data-quad-enabled', 'true');
-        }
-
-        await control.scrollIntoViewIfNeeded();
-        const controlBox = await control.boundingBox();
-        const gridBox = await grid.boundingBox();
-        if (!controlBox || !gridBox) {
-          throw new Error('B056: four-point control geometry is unavailable');
-        }
-
-        for (const selection of FOUR_POINT_SELECTIONS) {
-          await control.click({
-            position: {
-              x: gridBox.x - controlBox.x + gridBox.width * selection.xRatio,
-              y: gridBox.y - controlBox.y + gridBox.height * selection.yRatio,
-            },
-          });
-          await expect(control).toHaveAttribute('data-square-mode', selection.mode);
-        }
-      });
-    }
+        await expect(control).toHaveAttribute('data-square-mode', selectedMode);
+        await expect(page.locator('#gallery-theme-preview')).toHaveAttribute('data-gallery-mode', selectedMode);
+      }
+      await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(15, 17, 20)');
+    });
   }
 });

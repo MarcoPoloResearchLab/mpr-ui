@@ -180,11 +180,13 @@ Required attributes:
 - `auth-config`: Applied by `mpr-ui-config.js`.
 - `auth-target`: Selector for the owning auth surface when the panel is not nested inside it.
 
-The `unlink` action also requires an `identities` JSON array. Each entry has an
+The `unlink` action normally takes an `identities` JSON array. Each entry has an
 exact `provider`, `providerId`, and user-facing `label`. The panel renders these
 canonical identities as a selection control. It never asks the user to enter a
 provider subject. Obtain the array from the account data owned by the host and
 TAuth integration.
+
+To remove the Google method linked through the same controller during the current page visit, set `unlink-recent-google-link` on the panel before linking. TAuth must accept the link before the method appears in the unlink form. The subject stays in controller memory and the panel uses it only for the unlink request. Use this attribute in place of `identities`. The unlink panel reports `empty` before a link is confirmed or after the method is removed.
 
 The panel emits `mpr-ui:account-panel:submit` and `mpr-ui:account-panel:status`. The owning auth host emits `mpr-ui:account:updated`, `mpr-ui:account:challenge-issued`, or `mpr-ui:account:disabled` after a successful action. Account disable also clears the shared profile and emits the unauthenticated lifecycle.
 
@@ -974,7 +976,7 @@ The common pattern is:
 - each video rendered as `<mpr-entity-card>`
 - selected video ids tracked by `MPRUI.createSelectionState()`
 
-A runnable companion lives in `demo/entity-workspace.html`. It is intentionally Docker-gated: start `make up`, open `http://localhost:4443/`, and use the shared header to open `Entity workspace`.
+Try the [workspace demo](https://ui.mprlab.com/demo/entity-workspace.html) or run `npm run demo:serve` and visit `/demo/entity-workspace.html` locally. The demo loads sample playlists and videos from JSON. Choose a playlist to update the video list, then use a Details button to inspect a playlist or video.
 
 ### Markup skeleton
 

@@ -20,16 +20,20 @@ services:
       - ./README.md:/app/www/README.md:ro
       - ./ARCHITECTURE.md:/app/www/ARCHITECTURE.md:ro
       - ./CHANGELOG.md:/app/www/CHANGELOG.md:ro
+      - ./demo/constants.js:/app/www/demo/constants.js:ro
       - ./demo/demo.js:/app/www/demo/demo.js:ro
       - ./demo/demo.css:/app/www/demo/demo.css:ro
       - ./demo/demo-user.svg:/app/www/demo/demo-user.svg:ro
       - ./demo/config-ui.yaml:/app/www/demo/config-ui.yaml:ro
       - ./demo/components.html:/app/www/demo/components.html:ro
-      - ./demo/standalone.html:/app/www/demo/standalone.html:ro
+      - ./demo/components.js:/app/www/demo/components.js:ro
+      - ./demo/components.css:/app/www/demo/components.css:ro
       - ./demo/tauth-demo.html:/app/www/demo/tauth-demo.html:ro
+      - ./demo/tauth-demo.js:/app/www/demo/tauth-demo.js:ro
+      - ./demo/tauth-demo.css:/app/www/demo/tauth-demo.css:ro
+      - ./demo/auth-constants.js:/app/www/demo/auth-constants.js:ro
       - ./demo/tauth-settings-modal.js:/app/www/demo/tauth-settings-modal.js:ro
       - ./demo/status-panel.js:/app/www/demo/status-panel.js:ro
-      - ./demo/auth-provider-chooser.html:/app/www/demo/auth-provider-chooser.html:ro
       - ./demo/auth-provider-chooser.js:/app/www/demo/auth-provider-chooser.js:ro
       - ./demo/entity-workspace.html:/app/www/demo/entity-workspace.html:ro
       - ./demo/entity-workspace.js:/app/www/demo/entity-workspace.js:ro

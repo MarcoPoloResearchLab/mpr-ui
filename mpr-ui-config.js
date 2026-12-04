@@ -20,6 +20,7 @@
   var SECTION_AUTH_ACCOUNT = "auth.account";
   var SECTION_ORIGINS = "origins";
   var AUTH_CONFIG_ATTRIBUTE = "auth-config";
+  var ALLOW_UNCONFIGURED_ORIGIN_ATTRIBUTE = "data-allow-unconfigured-origin";
   var AUTH_PATH_VALIDATION_ORIGIN = "https://mpr-ui.invalid";
   var AUTH_PROVIDER_IDS = Object.freeze({
     GOOGLE: "google",
@@ -417,6 +418,8 @@
     return origin;
   }
 
+  class UnconfiguredOriginError extends Error {}
+
   function selectEnvironment(environments, runtimeOrigin) {
     var matches = environments.filter(function filterEnvironment(environment) {
       var origins = readStringArray(environment, SECTION_ORIGINS);
@@ -426,7 +429,7 @@
       return origins.indexOf(runtimeOrigin) !== -1;
     });
     if (matches.length === 0) {
-      throw new Error(
+      throw new UnconfiguredOriginError(
         CONFIG_FILE_LABEL + " has no environment for origin " + runtimeOrigin,
       );
     }
@@ -766,19 +769,25 @@
       var configUrl = orchestrationTarget.element.getAttribute('data-config-url');
       if (configUrl) {
         var bundleMarker = document.querySelector(BUNDLE_MARKER_SELECTOR);
+        var allowUnconfiguredOrigin = orchestrationTarget.element.getAttribute(
+          ALLOW_UNCONFIGURED_ORIGIN_ATTRIBUTE,
+        ) !== null;
         var applyOptions = Object.assign(
           { configUrl: configUrl },
           orchestrationTarget.applyOptions || {},
         );
         autoOrchestrationPromise = retryTransientOperation(function requestConfig() {
           return global.MPRUI.applyYamlConfig(applyOptions);
-        }, 0)
-          .then(function handleConfigApplied() {
-            return loadBundleFromMarker(bundleMarker);
-          })
-          .then(function finalizeOrchestration() {
+        }, 0).then(function handleConfigApplied() {
+          return loadBundleFromMarker(bundleMarker).then(function finalizeOrchestration() {
             dispatchDocumentEvent(EVENT_ORCHESTRATION_READY, { configUrl: configUrl });
           });
+        }, function handleConfigRejected(error) {
+          if (allowUnconfiguredOrigin && error instanceof UnconfiguredOriginError) {
+            return false;
+          }
+          throw error;
+        });
         autoOrchestrationPromise.catch(function handleOrchestrationError(err) {
           // eslint-disable-next-line no-console
           console.error('[mpr-ui-config] Auto-orchestration failed:', err);

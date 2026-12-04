@@ -14,8 +14,20 @@ const { googleIdentityStub } = require('../e2e/support/fixturePage');
 const REPOSITORY_ROOT = resolve(__dirname, '../..');
 const PUBLIC_ORIGIN = 'https://ui.mprlab.com';
 const AUTH_ORIGIN = 'https://tauth-api.mprlab.com';
-const AUTH_PAGES = Object.freeze([
-  '/', '/demo/tauth-demo.html', '/demo/entity-workspace.html', '/demo/standalone.html',
+const GOOGLE_IDENTITY_URL = 'https://accounts.google.com/gsi/client';
+const YAML_PARSER_URL = 'https://cdn.jsdelivr.net/npm/js-yaml@5.4.1/dist/browser/js-yaml.umd.min.js';
+const YAML_PARSER = readFileSync(resolve(REPOSITORY_ROOT, 'node_modules/js-yaml/dist/browser/js-yaml.umd.min.js'));
+const AUTH_PAGE = '/demo/tauth-demo.html';
+const AUTH_CONFIG = '/demo/config-ui.yaml';
+const DEMO_PAGES = Object.freeze([
+  '/', '/demo/components.html', '/demo/entity-workspace.html', AUTH_PAGE,
+]);
+const RETIRED_PAGES = Object.freeze([
+  '/demo/auth-provider-chooser.html', '/demo/standalone.html',
+]);
+const AUTH_SURFACES = Object.freeze([
+  { path: AUTH_PAGE + '?view=sign-in', tagName: 'mpr-header' },
+  { path: AUTH_PAGE + '?view=sign-in&surface=standalone', tagName: 'mpr-login-button' },
 ]);
 const PROVIDER_CONTROLS = Object.freeze([
   'Sign in with Google', 'Sign in with Apple', 'Continue with email',
@@ -43,7 +55,7 @@ function contentInventory(directory) {
   ]));
 }
 
-test('Pages container exports a deterministic public artifact with all auth controls', async () => {
+test('Pages exports the four demo routes and confines live auth controls to Authentication', async () => {
   const temporaryRoot = mkdtempSync(resolve(tmpdir(), 'mpr-ui-pages-'));
   const artifactRoot = resolve(temporaryRoot, 'first');
   try {
@@ -54,8 +66,10 @@ test('Pages container exports a deterministic public artifact with all auth cont
       ], { cwd: REPOSITORY_ROOT, stdio: 'pipe', timeout: 120000 });
     }
     const artifactInventory = contentInventory(artifactRoot);
-    assert.deepEqual(artifactInventory, contentInventory(resolve(temporaryRoot, 'second')));
     const artifactPaths = Object.keys(artifactInventory);
+    const demoPages = artifactPaths.filter((path) => /^(?:index\.html|demo\/[^/]+\.html)$/.test(path));
+    assert.deepEqual(demoPages, DEMO_PAGES.map((path) => path === '/' ? 'index.html' : path.slice(1)).sort());
+    assert.deepEqual(artifactInventory, contentInventory(resolve(temporaryRoot, 'second')));
     for (const artifactPath of artifactPaths) {
       assert.match(artifactPath, /^(?:index\.html|mpr-ui(?:-config)?\.js|mpr-ui\.css|product-catalog\.mjs|product-directory\.css|data\/product-catalog\.json|README\.md|ARCHITECTURE\.md|CHANGELOG\.md|LICENSE|COMMERCIAL_LICENSE\.md|CONTRIBUTOR_LICENSE\.md|(?:demo|docs)\/[^/]+\.(?:html|js|css|svg|json|yaml|md))$/);
       assert.doesNotMatch(artifactPath, /(?:tauth-config|bootstrap|\.env|test|release_helper)/);
@@ -74,8 +88,16 @@ test('Pages container exports a deterministic public artifact with all auth cont
 
     const browser = await chromium.launch();
     try {
-      const context = await browser.newContext();
-      await context.route('https://accounts.google.com/gsi/client', (route) => route.fulfill({
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const unhandledRequests = [];
+      await context.route('**/*', async (route) => {
+        unhandledRequests.push(route.request().url());
+        await route.abort();
+      });
+      await context.route(YAML_PARSER_URL, (route) => route.fulfill({
+        contentType: 'application/javascript', body: YAML_PARSER,
+      }));
+      await context.route(GOOGLE_IDENTITY_URL, (route) => route.fulfill({
         contentType: 'application/javascript', body: googleIdentityStub,
       }));
       await context.route(`${PUBLIC_ORIGIN}/**`, async (route) => {
@@ -112,14 +134,57 @@ test('Pages container exports a deterministic public artifact with all auth cont
       });
       const page = await context.newPage();
       const pageErrors = [];
+      const failedSiteResponses = [];
+      const authRequests = [];
       page.on('pageerror', (error) => pageErrors.push(error.message));
-      for (const pagePath of AUTH_PAGES) {
-        await page.goto(PUBLIC_ORIGIN + pagePath);
-        for (const controlName of PROVIDER_CONTROLS) {
-          await expect(page.getByRole('button', { name: controlName, exact: true }).first()).toBeVisible();
+      page.on('response', (response) => {
+        if (response.url().startsWith(PUBLIC_ORIGIN + '/') && response.status() >= 400) {
+          failedSiteResponses.push(response.url());
         }
+      });
+      page.on('request', (request) => {
+        const url = request.url();
+        if (url === GOOGLE_IDENTITY_URL || url === PUBLIC_ORIGIN + AUTH_CONFIG || url.startsWith(AUTH_ORIGIN + '/')) {
+          authRequests.push(url);
+        }
+      });
+      for (const pagePath of DEMO_PAGES) {
+        const response = await page.goto(PUBLIC_ORIGIN + pagePath);
+        assert.equal(response?.status(), 200, pagePath);
+        await expect(page.getByRole('navigation', { name: 'Demo suite' }).getByRole('link'))
+          .toHaveText(['Components', 'Workspace', 'Authentication', 'Docs']);
+        await expect(page.locator('#demo-main').getByRole('heading', { level: 1 })).toBeVisible();
+        await expect(page.locator('#demo-auth-owner')).toHaveCount(0);
       }
+      const chooser = page.locator('#provider-demo-all');
+      await expect(chooser.locator('[data-mpr-auth-provider]')).toHaveCount(3);
+      await chooser.locator('[data-mpr-auth-provider="email"]').click();
+      await expect(chooser.locator('[data-mpr-auth-provider-chooser="email-panel"]')).toBeVisible();
+      assert.deepEqual(authRequests, []);
+
+      for (const surface of AUTH_SURFACES) {
+        const response = await page.goto(PUBLIC_ORIGIN + surface.path);
+        assert.equal(response?.status(), 200, surface.path);
+        const owner = page.locator('#demo-auth-owner');
+        await expect(owner).toHaveCount(1);
+        await expect(owner).toHaveJSProperty('localName', surface.tagName);
+        await expect(page.locator('[data-config-url]')).toHaveCount(1);
+        for (const controlName of PROVIDER_CONTROLS) {
+          await expect(owner.getByRole('button', { name: controlName, exact: true })).toBeVisible();
+        }
+        const horizontalOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        );
+        assert.ok(horizontalOverflow <= 1, surface.path);
+      }
+      assert.ok(authRequests.includes(PUBLIC_ORIGIN + AUTH_CONFIG));
       assert.deepEqual(pageErrors, []);
+      assert.deepEqual(failedSiteResponses, []);
+      assert.deepEqual(unhandledRequests, []);
+      for (const pagePath of RETIRED_PAGES) {
+        const response = await page.goto(PUBLIC_ORIGIN + pagePath);
+        assert.equal(response?.status(), 404, pagePath);
+      }
       await context.close();
     } finally {
       await browser.close();

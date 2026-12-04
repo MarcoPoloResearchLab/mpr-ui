@@ -1,10 +1,12 @@
 // @ts-check
-'use strict';
 
-const PROVIDER_EVENT_LOG_ID = 'provider-demo-event-log';
-const PROVIDER_EVENT_LOG_ENTRY_TEST_ID = 'provider-demo-event-log-entry';
-const PROVIDER_EVENT_LOG_EMPTY_SELECTOR = '[data-provider-event-empty]';
-const MAX_PROVIDER_EVENT_LOG_ENTRIES = 10;
+const ALL_PROVIDERS = Object.freeze(['apple', 'google', 'email']);
+const CHOOSER_LAYOUTS = Object.freeze({
+  stack: { variant: 'stack', providers: ALL_PROVIDERS },
+  'icon-row': { variant: 'icon-row', providers: ALL_PROVIDERS },
+  'google-only': { variant: 'stack', providers: ['google'] },
+  'google-email': { variant: 'stack', providers: ['google', 'email'] },
+});
 
 const PROVIDER_EVENT_TYPES = Object.freeze([
   'mpr-auth-provider:select',
@@ -13,80 +15,38 @@ const PROVIDER_EVENT_TYPES = Object.freeze([
   'mpr-auth-provider:error',
 ]);
 
+const MAX_EVENT_ENTRIES = 10;
+
 /**
- * Returns an element or fails loudly when the demo contract is broken.
- * @param {string} selector
- * @returns {HTMLElement}
+ * Wires one chooser and its public intent log.
+ * @param {HTMLElement} preview
  */
-function requireDemoElement(selector) {
-  const element = document.querySelector(selector);
-  if (!(element instanceof HTMLElement)) {
-    throw new Error(`auth_provider_chooser_demo.missing_element: ${selector}`);
+export function bindProviderPreview(preview) {
+  const chooser = preview.querySelector('mpr-auth-provider-chooser');
+  const layoutPicker = preview.querySelector('[data-auth-provider-variant]');
+  const eventLog = preview.querySelector('#provider-demo-event-log');
+  if (!chooser || !(layoutPicker instanceof HTMLSelectElement) || !eventLog) {
+    throw new Error('Missing provider preview controls');
   }
-  return element;
-}
 
-/**
- * Formats a provider event detail object for the visible event log.
- * @param {CustomEvent} event
- * @returns {string}
- */
-function formatProviderEvent(event) {
-  return `${event.type} ${JSON.stringify(event.detail)}`;
-}
-
-/**
- * Removes the empty state after the first event arrives.
- * @returns {void}
- */
-function removeEmptyEventLogState() {
-  const emptyState = document.querySelector(PROVIDER_EVENT_LOG_EMPTY_SELECTOR);
-  if (emptyState) {
-    emptyState.remove();
-  }
-}
-
-/**
- * Appends a provider event entry to the demo log.
- * @param {CustomEvent} event
- * @returns {void}
- */
-function appendProviderEventLogEntry(event) {
-  const eventLog = requireDemoElement(`#${PROVIDER_EVENT_LOG_ID}`);
-  removeEmptyEventLogState();
-
-  const eventLogEntry = document.createElement('li');
-  eventLogEntry.dataset.test = PROVIDER_EVENT_LOG_ENTRY_TEST_ID;
-  eventLogEntry.textContent = formatProviderEvent(event);
-  eventLog.appendChild(eventLogEntry);
-
-  while (eventLog.children.length > MAX_PROVIDER_EVENT_LOG_ENTRIES) {
-    const firstEventLogEntry = eventLog.firstElementChild;
-    if (!firstEventLogEntry) {
-      return;
-    }
-    firstEventLogEntry.remove();
-  }
-}
-
-/**
- * Registers the provider chooser demo event listeners.
- * @returns {void}
- */
-function initAuthProviderChooserDemo() {
-  requireDemoElement(`#${PROVIDER_EVENT_LOG_ID}`);
-  PROVIDER_EVENT_TYPES.forEach((eventType) => {
-    document.addEventListener(eventType, (event) => {
-      if (!(event instanceof CustomEvent)) {
-        throw new Error(`auth_provider_chooser_demo.invalid_event: ${eventType}`);
-      }
-      appendProviderEventLogEntry(event);
-    });
+  layoutPicker.addEventListener('change', () => {
+    const layout = CHOOSER_LAYOUTS[layoutPicker.value];
+    chooser.setAttribute('variant', layout.variant);
+    chooser.setAttribute('providers', JSON.stringify(layout.providers));
   });
-}
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initAuthProviderChooserDemo);
-} else {
-  initAuthProviderChooserDemo();
+  for (const eventType of PROVIDER_EVENT_TYPES) {
+    chooser.addEventListener(eventType, (event) => {
+      if (!(event instanceof CustomEvent)) return;
+      eventLog.querySelector('[data-provider-event-empty]')?.remove();
+
+      const entry = preview.ownerDocument.createElement('li');
+      entry.textContent = event.type + ' ' + JSON.stringify(event.detail);
+      eventLog.append(entry);
+
+      if (eventLog.children.length > MAX_EVENT_ENTRIES) {
+        eventLog.firstElementChild?.remove();
+      }
+    });
+  }
 }

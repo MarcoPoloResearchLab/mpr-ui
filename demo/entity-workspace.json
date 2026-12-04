@@ -3,12 +3,6 @@
     "sectionKey": "releases",
     "playlistId": "launch-queue"
   },
-  "hero": {
-    "eyebrow": "JSON-backed entity workspace",
-    "title": "YouTube playlists -> videos",
-    "description": "A runnable example that loads collections from disk, then wires the workspace layout, sidebar nav, entity rail, entity workspace, entity cards, detail drawer, and selection helper together in host code.",
-    "details": "No API calls are hidden inside mpr-ui. This page fetches a local JSON file, picks a playlist, filters loaded videos, tracks selection, and swaps drawer content from plain browser code."
-  },
   "sections": [
     {
       "key": "releases",

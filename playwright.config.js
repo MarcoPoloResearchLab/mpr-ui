@@ -4,7 +4,6 @@ const { defineConfig } = require('@playwright/test');
 
 const OPTIONAL_LIVE_DEMO_SPECS = [
   'demo-stack.spec.js',
-  'entity-workspace-demo.spec.js',
 ];
 const hasLiveDemoBaseUrl =
   typeof process.env.MPR_UI_DEMO_BASE_URL === 'string' &&
