@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Authentication · MPR UI</title>
+    <link rel="stylesheet" href="../mpr-ui.css" />
+    <link rel="stylesheet" href="./demo.css" />
+    <link rel="stylesheet" href="./tauth-demo.css" />
+    <script type="module" src="./demo.js"></script>
+    <script type="module" src="./tauth-demo.js"></script>
+    <script id="mpr-ui-bundle" type="application/json" data-mpr-ui-bundle-src="../mpr-ui.js"></script>
+  </head>
+  <body class="demo-site" data-demo-page="authentication">
+    <header class="demo-header" data-demo-header></header>
+
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Authentication</h1>
+        <p>Explore provider choices, sign-in surfaces, and account controls.</p>
+      </header>
+
+      <nav class="demo-controls auth-demo-tabs" aria-label="Authentication examples">
+        <a class="demo-button" href="./tauth-demo.html" data-auth-view="providers">Providers</a>
+        <a class="demo-button" href="./tauth-demo.html?view=sign-in" data-auth-view="sign-in">Sign-in</a>
+        <a class="demo-button" href="./tauth-demo.html?view=account" data-auth-view="account">Account</a>
+      </nav>
+
+      <p data-auth-startup-error class="auth-demo-message" role="alert" hidden></p>
+      <div data-auth-example>
+        <section class="demo-panel" data-auth-preview aria-labelledby="auth-provider-title" hidden>
+          <header class="demo-panel-heading">
+            <h2 id="auth-provider-title">Provider chooser</h2>
+            <span class="demo-muted">UI preview</span>
+          </header>
+
+          <div class="auth-demo-columns">
+            <div class="demo-panel-body auth-demo-stack">
+              <label class="auth-demo-control">
+                Layout
+                <select class="demo-select" data-auth-provider-variant>
+                  <option value="stack">All providers</option>
+                  <option value="icon-row">Compact row</option>
+                  <option value="google-only">Google only</option>
+                  <option value="google-email">Google and email</option>
+                </select>
+              </label>
+              <mpr-auth-provider-chooser id="provider-demo-all" providers='["apple","google","email"]'></mpr-auth-provider-chooser>
+              <p class="demo-muted">Try a provider button to see the intent it emits. Use sample values in the email form.</p>
+            </div>
+
+            <aside class="demo-panel-body auth-demo-side" aria-labelledby="auth-events-title">
+              <h3 id="auth-events-title">Provider events</h3>
+              <ol id="provider-demo-event-log" class="auth-demo-events" aria-live="polite">
+                <li data-provider-event-empty>Choose a provider.</li>
+              </ol>
+              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-auth-provider-chooser">Component reference</a>
+            </aside>
+          </div>
+        </section>
+      </div>
+
+      <template id="auth-preview-limit">
+        <section class="demo-panel" aria-labelledby="auth-preview-limit-title">
+          <header class="demo-panel-heading">
+            <h2 id="auth-preview-limit-title" data-auth-title></h2>
+            <span class="demo-muted">Static preview</span>
+          </header>
+          <div class="demo-panel-body auth-demo-stack">
+            <p>Sign-in and account actions require a running TAuth service.</p>
+            <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/demo-index-auth.md#http-tauth-stack">Local TAuth setup</a>
+          </div>
+        </section>
+      </template>
+
+      <template id="auth-live-template">
+        <section class="demo-panel" data-auth-live aria-labelledby="auth-live-title" hidden>
+          <header class="demo-panel-heading">
+            <h2 id="auth-live-title" data-auth-title></h2>
+            <span class="demo-muted">Live TAuth</span>
+          </header>
+
+          <div class="auth-demo-columns">
+            <div class="demo-panel-body auth-demo-stack">
+              <nav class="demo-controls" data-auth-placement aria-label="Sign-in placement">
+                <a class="demo-button" data-auth-surface="header">Header</a>
+                <a class="demo-button" data-auth-surface="standalone">Standalone</a>
+              </nav>
+              <div class="auth-demo-owner" data-auth-owner-slot></div>
+              <section class="auth-demo-stack" data-auth-flow-slot></section>
+            </div>
+
+            <aside class="demo-panel-body auth-demo-side" aria-labelledby="auth-session-title">
+              <h3 id="auth-session-title">Session</h3>
+              <p data-demo-auth-status role="status">Connecting to TAuth…</p>
+              <details class="auth-demo-diagnostics">
+                <summary>Diagnostics</summary>
+                <mpr-auth-diagnostics auth-target="#demo-auth-owner"></mpr-auth-diagnostics>
+              </details>
+              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/integration-guide.md#password-and-account-actions">Authentication integration guide</a>
+            </aside>
+          </div>
+        </section>
+      </template>
+
+      <template id="auth-owner-header">
+        <mpr-header
+          id="demo-auth-owner"
+          data-config-url="./config-ui.yaml"
+          data-allow-unconfigured-origin
+          brand-label="Video library"
+          sticky="false"
+          sign-out-label="Sign out"
+        >
+          <mpr-user slot="aux" auth-target="#demo-auth-owner" display-mode="avatar" logout-label="Sign out"></mpr-user>
+        </mpr-header>
+      </template>
+
+      <template id="auth-owner-standalone">
+        <div class="auth-demo-standalone">
+          <mpr-login-button
+            id="demo-auth-owner"
+            data-config-url="./config-ui.yaml"
+            data-allow-unconfigured-origin
+            button-text="signin_with"
+            button-size="medium"
+          ></mpr-login-button>
+          <mpr-user auth-target="#demo-auth-owner" display-mode="avatar" logout-label="Sign out"></mpr-user>
+        </div>
+      </template>
+
+      <template id="auth-sign-in-template">
+        <label class="auth-demo-control">
+          Email flow
+          <select class="demo-select" data-auth-flow>
+            <option value="login">Sign in</option>
+            <option value="signup">Create an account</option>
+            <option value="verify-email">Verify an email address</option>
+            <option value="reset-start">Request a password reset</option>
+            <option value="reset-complete">Choose a new password</option>
+          </select>
+        </label>
+        <mpr-password-auth mode="login" auth-target="#demo-auth-owner"></mpr-password-auth>
+      </template>
+
+      <template id="auth-account-template">
+        <label class="auth-demo-control">
+          Account action
+          <select class="demo-select" data-auth-flow>
+            <option value="password-change">Change password</option>
+            <option value="password-link-start">Link an email sign-in</option>
+            <option value="password-link-verify">Verify an email link</option>
+            <option value="google-link">Link Google</option>
+            <option value="unlink">Remove a sign-in method</option>
+            <option value="disable">Disable account</option>
+          </select>
+        </label>
+        <mpr-account-panel action="password-change" auth-target="#demo-auth-owner" unlink-recent-google-link></mpr-account-panel>
+        <p class="demo-muted auth-demo-unlink-guidance" role="status">
+          Link Google on this page to make it available for removal.
+        </p>
+        <p class="demo-muted auth-demo-link-guidance">
+          After Apple sign-in, follow the original verification link again.
+        </p>
+      </template>
+
+      <dialog id="demo-settings-modal" class="demo-panel auth-demo-settings" aria-labelledby="auth-settings-title">
+        <header class="demo-panel-heading">
+          <h2 id="auth-settings-title">Settings</h2>
+        </header>
+        <div class="demo-panel-body auth-demo-stack">
+          <a data-auth-settings-account>Manage this demo account</a>
+          <form method="dialog">
+            <button class="demo-button" type="submit">Done</button>
+          </form>
+        </div>
+      </dialog>
+    </main>
+
+    <footer class="demo-footer" data-demo-footer></footer>
+  </body>
+</html>
