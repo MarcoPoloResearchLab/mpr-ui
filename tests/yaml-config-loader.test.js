@@ -311,6 +311,41 @@ test('loadYamlConfig accepts Google-only, Apple-only, and combined provider maps
   }
 });
 
+test('loadYamlConfig accepts ordinary queries only on literal Apple return paths', async () => {
+  const billingTarget = '/app/?billing_plan=pro&label=Apple%2bSign%20In+Plan';
+  for (const testCase of [
+    { returnTo: billingTarget },
+    { returnTo: 'current-origin' },
+    { returnTo: '//external.invalid/app?billing_plan=pro', invalidField: 'auth.providers.apple.returnTo' },
+    { returnTo: '/app/?billing_plan=pro#receipt', invalidField: 'auth.providers.apple.returnTo' },
+    { returnTo: '/app/?billing_plan=pro\n', invalidField: 'auth.providers.apple.returnTo' },
+    { returnTo: '/app/?%63ode=fixture', invalidField: 'auth.providers.apple.returnTo' },
+    { returnTo: '/app/?view=plans&id_token=fixture', invalidField: 'auth.providers.apple.returnTo' },
+    { returnTo: billingTarget, startPath: '/\t/external.invalid/start', invalidField: 'auth.providers.apple.startPath' },
+    { returnTo: billingTarget, startPath: '/auth/apple/start?mode=demo', invalidField: 'auth.providers.apple.startPath' },
+    { returnTo: billingTarget, sessionPath: '/auth/session?mode=demo', invalidField: 'auth.sessionPath' },
+  ]) {
+    resetEnvironment();
+    const configPayload = createBaseConfig();
+    const auth = configPayload.environments[0].auth;
+    auth.sessionPath = testCase.sessionPath ?? auth.sessionPath;
+    auth.providers.apple = {
+      enabled: true,
+      startPath: testCase.startPath ?? '/auth/apple/start',
+      returnTo: testCase.returnTo,
+      label: 'Sign in with Apple',
+    };
+    setupYamlEnvironment(configPayload);
+    const configRequest = loadNamespace().loadYamlConfig({ configUrl: '/config-ui.yaml' });
+    if (testCase.invalidField) {
+      await assert.rejects(configRequest, { message: 'config-ui.yaml invalid ' + testCase.invalidField });
+      continue;
+    }
+    const runtimeConfig = await configRequest;
+    assert.equal(runtimeConfig.auth.providers.apple.returnTo, testCase.returnTo);
+  }
+});
+
 test('invitation paths are optional and validate configured navigation paths', async () => {
   for (const { key, validPath, path } of [
     { key: 'invitationCompletePath', validPath: '/auth/password/invitation-acceptances', path: undefined },
