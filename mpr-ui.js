@@ -474,6 +474,22 @@
     email:
       '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16v12H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   });
+  // Apple-generated 44-point, 2x artwork from the Sign in with Apple button API.
+  // https://appleid.cdn-apple.com/appleid/button/logo?size=44&color=black&border=false&border_radius=0&scale=2
+  var APPLE_AUTH_ACTION_MARKUP =
+    '<img alt="" src="data:image/png;base64,' +
+    "iVBORw0KGgoAAAANSUhEUgAAAFgAAABYCAYAAABxlTA0AAAAAXNSR0IArs4c6QAAAwJJREFUeJzt2sFx2kAUxvGPJAVsCXv0" +
+    "UR2wHUAHogR1AB1AB8JH3/DRJ1YVeF2B1YHWFbxcgocECJkkn54Q7z+jGzP79EPG0sIEgMCi9UV7gLFnwOQMmJwBkzNgcgZM" +
+    "zoDJGTA5AyZnwOQMmJwBkzNgcgZMzoDJGTA5AyZnwOQMmNzNA3vvUdc13t/fMZ/Ptcc5m9zqsVwu5bgQgvpMZw71Af7qqOta" +
+    "fs17rz7XKIA3m80Jbtu26nONAth7f4IrIrJYLNRnGwXwdrs9wU0pqc81GuCu637CzTlLURTqc40G+LgY41D/sX0e33BjNU2D" +
+    "lBJ2ux1ijNrjXG2CH5fxECqKArPZDEVRwDmHGCNSSnh+fj77eu89ZrMZQghwzgEAcs6IMeLx8RE55z7Hv5j6n1EIQfb7/dm7" +
+    "AxGRrutkvV7LdDoV772UZfnb1x9aLpfq56YOvFgsrkL9S/v9Xpxz9wnMxj1U1/X9AXvvT265GOWctR9CdBY+98DAaAAbQDpX" +
+    "bx+tVittXB3gqqrouEPZ/FHZcA8h0NfY7Xb0Nf4kFeDDQwGzuwaeTqf0NYbyFHfz38ldqm1b7REAjBi4KArtEQAoATdNQ1/D" +
+    "e09f408a7RVclqX2CACUgFNK9DVCCL3cDl5LBbivjfL1et3LLeG1RvuoLCLy+vp6n9uVbdv2htx1nZRleV/AfexHHKf41b4O" +
+    "sHOuV2DFPWEdYKC/PeGcs+bnsB6w915yznRg5X1hPWAAslqtqLht297nXcThcM5R7yjm87nq+akDA5CiKCi4m81G/dwGAQz8" +
+    "/6/wU0raHw0CQL4CWGEApZQwmUwu7h+8vb3h6ekJLy8vaJoGHx8feHh4uPjaEMJgNt3V3+XjI4QgMcbPq3C73V78eapzTqqq" +
+    "khij5JwlxihVVamfw/ExqB//jbHR7gcPJQMmZ8DkDJicAZMzYHIGTM6AyRkwOQMmZ8DkDJicAZMzYHIGTM6AyRkwOQMmZ8Dk" +
+    'DJicAZMzYHIGTM6AyRkwOQMmZ8DkDJicAZP7DkrpVBlkgUnvAAAAAElFTkSuQmCC" />';
   var AUTH_PROVIDER_IDS = Object.freeze({
     APPLE: "apple",
     GOOGLE: "google",
@@ -778,33 +794,41 @@
   }
 
   function isSameOriginAuthNavigationPath(value) {
+    return value.indexOf("?") === -1 && parseSameOriginAuthNavigationTarget(value) !== null;
+  }
+
+  function parseSameOriginAuthNavigationTarget(value) {
     if (
       value.charAt(0) !== "/" ||
       value.indexOf("//") === 0 ||
       value.indexOf("\\") !== -1 ||
-      value.indexOf("?") !== -1 ||
       value.indexOf("#") !== -1
     ) {
-      return false;
+      return null;
     }
-    return new URL(value, AUTH_PATH_VALIDATION_ORIGIN).origin ===
-      AUTH_PATH_VALIDATION_ORIGIN;
+    var target = new URL(value, AUTH_PATH_VALIDATION_ORIGIN);
+    return target.origin === AUTH_PATH_VALIDATION_ORIGIN ? target : null;
   }
 
   function normalizeAppleReturnTargetPolicy(value, key, scope) {
     var normalizedValue = requireAuthConfigString(value, key, scope, false);
-    if (
-      normalizedValue === APPLE_RETURN_TARGET_POLICY.CURRENT_URL ||
-      normalizedValue === APPLE_RETURN_TARGET_POLICY.CURRENT_ORIGIN
-    ) {
-      return normalizedValue;
-    }
-    if (isSameOriginAuthNavigationPath(normalizedValue)) {
-      return normalizedValue;
+    if (!/\p{Cc}/u.test(value[key])) {
+      if (
+        normalizedValue === APPLE_RETURN_TARGET_POLICY.CURRENT_URL ||
+        normalizedValue === APPLE_RETURN_TARGET_POLICY.CURRENT_ORIGIN
+      ) {
+        return normalizedValue;
+      }
+      var target = parseSameOriginAuthNavigationTarget(normalizedValue);
+      if (target && !APPLE_RETURN_QUERY_KEYS.some(function hasReservedKey(queryKey) {
+        return target.searchParams.has(queryKey);
+      })) {
+        return normalizedValue;
+      }
     }
     throw createAuthConfigError(
       AUTH_CONFIG_ERROR_CODES.VALUE_INVALID,
-      scope + "." + key + " must be current-url, current-origin, or a same-origin path",
+      scope + "." + key + " must be current-url, current-origin, or a same-origin path with an allowed query",
     );
   }
 
@@ -2807,7 +2831,7 @@
     element.textContent = text;
   }
 
-  function createAuthProviderMark(hostElement, providerId) {
+  function createAuthProviderMark(hostElement, providerId, artwork = AUTH_PROVIDER_CHOOSER_MARKUP[providerId]) {
     var markElement = createAuthProviderElement(hostElement, "span");
     setAuthProviderElementClass(
       markElement,
@@ -2817,7 +2841,7 @@
         "__mark--" +
         providerId,
     );
-    markElement.innerHTML = AUTH_PROVIDER_CHOOSER_MARKUP[providerId];
+    markElement.innerHTML = artwork;
     if (typeof markElement.setAttribute === "function") {
       markElement.setAttribute("aria-hidden", "true");
       markElement.setAttribute("data-mpr-auth-provider-mark", providerId);
@@ -2848,6 +2872,7 @@
     emailExpanded,
     handleClick,
     labelOverride,
+    artwork,
   ) {
     var buttonElement = createAuthProviderElement(hostElement, "button");
     buttonElement.type = "button";
@@ -2874,7 +2899,7 @@
     }
     appendAuthProviderElement(
       buttonElement,
-      createAuthProviderMark(hostElement, providerId),
+      createAuthProviderMark(hostElement, providerId, artwork),
     );
     appendAuthProviderElement(
       buttonElement,
@@ -3432,6 +3457,7 @@
         false,
         handleProviderAction,
         providerLabel,
+        providerId === AUTH_PROVIDER_IDS.APPLE ? APPLE_AUTH_ACTION_MARKUP : undefined,
       );
       if (providerId === AUTH_PROVIDER_IDS.EMAIL) {
         actionButton.setAttribute("aria-controls", passwordPanelId);
@@ -7692,8 +7718,9 @@
     ".mpr-auth-google-button{display:inline-flex;align-items:center;justify-content:center;min-inline-size:var(--mpr-auth-action-block-size);min-block-size:var(--mpr-auth-action-block-size);overflow:hidden;box-sizing:border-box}" +
     ".mpr-auth-google-button>div{display:flex!important;align-items:center;justify-content:center}" +
     '.mpr-auth-google-button[aria-busy="true"]:empty::before{inline-size:.75rem;block-size:.75rem;border:1px solid currentColor;border-right-color:transparent;border-radius:50%;content:"";animation:mpr-auth-progress-spin 700ms linear infinite}' +
-    ".mpr-auth-actions__controls .mpr-auth-provider-chooser__action--apple{padding:.1875rem .5rem;border-color:#000;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:.8125rem}" +
-    ".mpr-auth-actions__controls .mpr-auth-provider-chooser__action--apple:hover{background:#111}" +
+    ".mpr-auth-actions__controls .mpr-auth-provider-chooser__action--apple{padding:0;border:0;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:.8125rem;overflow:hidden}" +
+    ".mpr-auth-actions__controls .mpr-auth-provider-chooser__action--apple:hover{background:#000;box-shadow:inset 0 0 0 1px #8e918f}" +
+    ".mpr-auth-actions__controls .mpr-auth-provider-chooser__mark--apple,.mpr-auth-actions__controls .mpr-auth-provider-chooser__mark--apple img{display:block;inline-size:100%;block-size:100%}" +
     ".mpr-auth-actions__controls .mpr-auth-provider-chooser__action--google{border-color:#8e918f;background:#131314;color:#e3e3e3;font-family:'Google Sans',Roboto,Arial,sans-serif;font-size:.875rem;line-height:1.25rem}" +
     ".mpr-auth-actions__controls .mpr-auth-provider-chooser__action--google:hover{background:#202124}" +
     ".mpr-auth-actions__status{min-block-size:1.2em;margin:0;color:var(--mpr-color-text-muted,#cbd5f5);font-size:.78rem;line-height:1.2}" +
@@ -7749,9 +7776,10 @@
     ".mpr-login-button{display:inline-flex;flex-direction:column;gap:0.5rem;inline-size:var(--mpr-login-button-inline-size,auto);max-inline-size:100%;--mpr-login-button-theme-background:#fff;--mpr-login-button-theme-border-color:#dadce0;--mpr-login-button-theme-color:#1f1f1f;--mpr-login-button-theme-hover-background:#f8faff;--mpr-login-button-focus-color:rgba(66,133,244,0.5);--mpr-login-button-radius:0.5rem;--mpr-login-button-height:32px;--mpr-login-button-padding-inline:0.95rem;--mpr-login-button-font-size:0.95rem}" +
     ".mpr-login-button .mpr-auth-actions{inline-size:100%;padding:0}" +
     ".mpr-login-button .mpr-auth-actions__controls{inline-size:100%}" +
+    ".mpr-login-button .mpr-auth-actions__controls:has([data-mpr-auth-action='apple']){flex-wrap:wrap;gap:max(.35rem,4.4px)}" +
     ".mpr-login-button .mpr-auth-google-button{min-block-size:var(--mpr-login-button-height);max-inline-size:100%;border-radius:var(--mpr-login-button-radius)}" +
     ".mpr-login-button .mpr-auth-provider-chooser__action{inline-size:100%;min-inline-size:0;min-block-size:var(--mpr-login-button-height);padding:0 var(--mpr-login-button-padding-inline);border-radius:var(--mpr-login-button-radius);font-size:var(--mpr-login-button-font-size);transition:background-color 140ms ease,border-color 140ms ease,box-shadow 140ms ease}" +
-    ".mpr-login-button .mpr-auth-provider-chooser__action--apple{min-inline-size:140px;min-block-size:44px;padding:4.4px}" +
+    ".mpr-login-button .mpr-auth-actions__controls .mpr-auth-provider-chooser__action--apple{min-inline-size:140px;min-block-size:44px;grid-template-columns:44px minmax(0,1fr) 8%;column-gap:0;padding:0}" +
     ".mpr-login-button .mpr-auth-provider-chooser__action--google{border-color:var(--mpr-login-button-border-color,var(--mpr-login-button-theme-border-color));background:var(--mpr-login-button-background,var(--mpr-login-button-theme-background));color:var(--mpr-login-button-color,var(--mpr-login-button-theme-color))}" +
     ".mpr-login-button .mpr-auth-provider-chooser__action--google:hover{background:var(--mpr-login-button-hover-background,var(--mpr-login-button-theme-hover-background))}" +
     ".mpr-login-button .mpr-auth-provider-chooser__action:focus-visible{outline:3px solid var(--mpr-login-button-focus-color);outline-offset:2px}" +

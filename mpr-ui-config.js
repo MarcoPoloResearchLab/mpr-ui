@@ -31,6 +31,21 @@
     CURRENT_URL: "current-url",
     CURRENT_ORIGIN: "current-origin",
   });
+  // The standalone loader validates the same callback parameter names as the bundle.
+  var APPLE_RETURN_QUERY_KEYS = Object.freeze([
+    "code",
+    "state",
+    "id_token",
+    "access_token",
+    "refresh_token",
+    "client_secret",
+    "user",
+    "error",
+    "error_description",
+    "session_state",
+    "tenant_id",
+    "return_to",
+  ]);
   var AUTH_CONFIG_KEYS = Object.freeze([
     "tauthUrl",
     "tenantId",
@@ -216,17 +231,20 @@
   }
 
   function isSameOriginNavigationPath(value) {
+    return value.indexOf("?") === -1 && parseSameOriginNavigationTarget(value) !== null;
+  }
+
+  function parseSameOriginNavigationTarget(value) {
     if (
       value.charAt(0) !== "/" ||
       value.indexOf("//") === 0 ||
       value.indexOf("\\") !== -1 ||
-      value.indexOf("?") !== -1 ||
       value.indexOf("#") !== -1
     ) {
-      return false;
+      return null;
     }
-    return new URL(value, AUTH_PATH_VALIDATION_ORIGIN).origin ===
-      AUTH_PATH_VALIDATION_ORIGIN;
+    var target = new URL(value, AUTH_PATH_VALIDATION_ORIGIN);
+    return target.origin === AUTH_PATH_VALIDATION_ORIGIN ? target : null;
   }
 
   function requireBrowserAuthOrigin(source, key, scope) {
@@ -263,14 +281,19 @@
 
   function requireAppleReturnTargetPolicy(source, key, scope) {
     var value = requireString(source, key, scope);
-    if (
-      value === APPLE_RETURN_TARGET_POLICIES.CURRENT_URL ||
-      value === APPLE_RETURN_TARGET_POLICIES.CURRENT_ORIGIN
-    ) {
-      return value;
-    }
-    if (isSameOriginNavigationPath(value)) {
-      return value;
+    if (!/\p{Cc}/u.test(source[key])) {
+      if (
+        value === APPLE_RETURN_TARGET_POLICIES.CURRENT_URL ||
+        value === APPLE_RETURN_TARGET_POLICIES.CURRENT_ORIGIN
+      ) {
+        return value;
+      }
+      var target = parseSameOriginNavigationTarget(value);
+      if (target && !APPLE_RETURN_QUERY_KEYS.some(function hasReservedKey(queryKey) {
+        return target.searchParams.has(queryKey);
+      })) {
+        return value;
+      }
     }
     throw new Error(CONFIG_FILE_LABEL + " invalid " + scope + "." + key);
   }

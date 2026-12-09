@@ -3,6 +3,7 @@
 const { test, expect } = require('./support/browserCoverage');
 const {
   bundleUrl,
+  runtimeAppleReturnTo,
   runtimeSessionUrl,
   visitConfigLoaderFixture,
 } = require('./support/fixturePage');
@@ -133,7 +134,7 @@ test.describe('Runtime configuration presentation ownership', () => {
         apple: {
           enabled: true,
           startPath: '/auth/apple/start',
-          returnTo: 'current-origin',
+          returnTo: runtimeAppleReturnTo,
           label: 'Sign in with Apple',
         },
         password: { enabled: true },
@@ -189,7 +190,7 @@ test.describe('Runtime configuration presentation ownership', () => {
     ).toMatch(/^\d+-1$/);
   });
 
-  test('F008: multi-provider Apple action builds and performs top-level TAuth navigation', async ({ page }) => {
+  test('F008: Apple action sends the configured app path and query in top-level TAuth navigation', async ({ page }) => {
     let navigationRequestUrl = '';
     await page.route('https://auth.fixture.test/auth/apple/start**', async (route) => {
       const request = route.request();
@@ -218,7 +219,7 @@ test.describe('Runtime configuration presentation ownership', () => {
     expect(preparedUrl.origin).toBe('https://auth.fixture.test');
     expect(preparedUrl.pathname).toBe('/auth/apple/start');
     expect(preparedUrl.searchParams.get('tenant_id')).toBe('fixture-config-tenant');
-    expect(preparedUrl.searchParams.get('return_to')).toBe('https://static.fixture.test');
+    expect(preparedUrl.searchParams.get('return_to')).toBe('https://static.fixture.test' + runtimeAppleReturnTo);
     await expect(page).toHaveURL('https://static.fixture.test/config-loader.html');
 
     await Promise.all([

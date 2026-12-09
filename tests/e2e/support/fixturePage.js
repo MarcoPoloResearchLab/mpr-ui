@@ -172,6 +172,8 @@ const LOCAL_ASSETS = Object.freeze({
   configLoaderFixture: readLocalAsset('tests/e2e/fixtures/config-loader.html'),
 });
 
+const RUNTIME_APPLE_RETURN_TO = '/app/?billing_plan=pro&label=Apple%2bSign%20In+Plan';
+
 const AUTH_ONLY_RUNTIME_CONFIG = String.raw`environments:
   - description: "Cross-origin auth-only fixture"
     origins:
@@ -190,7 +192,7 @@ const AUTH_ONLY_RUNTIME_CONFIG = String.raw`environments:
         apple:
           enabled: true
           startPath: "/auth/apple/start"
-          returnTo: "current-origin"
+          returnTo: "${RUNTIME_APPLE_RETURN_TO}"
           label: "Sign in with Apple"
         password:
           enabled: true
@@ -806,6 +808,7 @@ module.exports = {
   captureDropUpMetrics,
   readEventLogEntries,
   bundleUrl: CDN_BUNDLE_URL,
+  runtimeAppleReturnTo: RUNTIME_APPLE_RETURN_TO,
   runtimeSessionUrl: RUNTIME_SESSION_URL,
   selectors: SELECTORS,
 };

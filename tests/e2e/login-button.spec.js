@@ -63,6 +63,43 @@ test.describe('Standalone login button presentation', () => {
     expect(controlBox).not.toBeNull();
     expect(controlBox?.width || 0).toBeGreaterThanOrEqual(140);
     expect(controlBox?.height || 0).toBeGreaterThanOrEqual(44);
+    const artwork = appleControl.locator('img');
+    await expect(artwork).toHaveAttribute('alt', '');
+    await expect.poll(() => artwork.evaluate((image) => /** @type {HTMLImageElement} */ (image).naturalHeight)).toBe(88);
+    expect((await artwork.boundingBox())?.height).toBe(controlBox?.height);
+  });
+
+  test('keeps Google and Apple visible with branded clearance on a narrow login surface', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await visitLoginButtonFixture(page);
+    const loginButton = page.locator('#fixture-login-button');
+    await loginButton.evaluate((element) => {
+      const config = JSON.parse(element.getAttribute('auth-config') || '{}');
+      config.providers.apple = {
+        enabled: true,
+        startPath: '/auth/apple/start',
+        returnTo: '/app/',
+        label: 'Sign in with Apple',
+      };
+      element.setAttribute('auth-config', JSON.stringify(config));
+    });
+
+    const apple = page.getByRole('button', { name: 'Sign in with Apple' });
+    const google = page.getByRole('button', { name: 'Sign in with Google' });
+    const group = page.locator('[data-mpr-auth-actions="controls"]');
+    await expect(apple).toBeVisible();
+    await expect(google).toBeVisible();
+    const [appleBox, googleBox, groupBox] = await Promise.all([
+      apple.boundingBox(), google.boundingBox(), group.boundingBox(),
+    ]);
+    if (!appleBox || !googleBox || !groupBox) {
+      throw new Error('Expected rendered Google and Apple controls and their group.');
+    }
+    expect(appleBox.height).toBeGreaterThanOrEqual(googleBox.height);
+    expect(appleBox.width).toBeGreaterThanOrEqual(googleBox.width);
+    expect(appleBox.y - (googleBox.y + googleBox.height)).toBeGreaterThanOrEqual(appleBox.height / 10);
+    expect(appleBox.x).toBeGreaterThanOrEqual(groupBox.x);
+    expect(appleBox.x + appleBox.width).toBeLessThanOrEqual(groupBox.x + groupBox.width);
   });
 
   test('B059: renders one nonce-bound Google control that starts the popup flow', async ({ page }) => {

@@ -126,7 +126,7 @@ Rules:
 - `auth.password.resetEnabled` is an optional boolean. Set it to `false` to hide recovery navigation and reject reset actions. Omission and `true` enable shared recovery behavior.
 - account panels require every path in `auth.account`.
 - a disabled provider contains only `enabled: false`.
-- Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path.
+- Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path with an optional application query. Use a fragment-free path and query parameters that are distinct from Apple callback and credential fields.
 - Protected apps must configure a non-empty `sessionPath` for `MPRUI.authenticatedFetch()`.
 - each `window.location.origin` must match exactly one environment.
 
@@ -212,6 +212,8 @@ The owning header or login button renders the provider set from `/config-ui.yaml
 
 The header uses compact square provider actions with accessible names. The login button uses full provider text and its configured presentation.
 
+The Apple action embeds artwork from Apple's button API. If the page sets a Content Security Policy, allow `data:` in `img-src` for the image. A standalone login control wraps its provider actions when the available width is small. [Apple button documentation](https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms)
+
 Apple is a redirect provider. The action builds the configured TAuth `startPath` with `tenant_id` and a validated `return_to`. It records a restore hint and emits an authenticating status. It then navigates the top-level page. TAuth handles the callback and session cookies. The returned page uses `sessionPath` and emits the ordinary `mpr-ui:auth:*` lifecycle.
 
 Apple Developer portal values belong to TAuth and deployment configuration. Browser config contains only enablement, start path, tenant ID, return policy, and approved label.
@@ -273,7 +275,7 @@ Password and token values remain local to the immediate request. Do not copy the
 
 TAuth owns password policy, challenge lifecycle, cookie issuance, identity rules, and account state. `mpr-ui` owns controls, browser validation, request wiring, status UI, and auth events. Host apps own route protection, app-specific profile data, and bespoke account-policy decisions.
 
-Use `current-url` when the app must return to the current path and safe query values. `mpr-ui` removes callback-shaped query values and the fragment. Use `current-origin` for the origin root. Use a same-origin path for a fixed handoff route.
+Use `current-url` when the app must return to the current path and safe query values. `mpr-ui` removes callback-shaped query values and the fragment. Use `current-origin` for the origin root. A same-origin path can carry an application query such as `/app/?billing_plan=pro` to its destination.
 
 For test automation, `MPRUI.testing.prepareRedirectProvider(target, "apple")` inspects the validated action without navigation. `MPRUI.testing.navigateRedirectProvider(target, "apple")` performs navigation explicitly.
 

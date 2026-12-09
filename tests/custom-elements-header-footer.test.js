@@ -3,6 +3,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 
 const bundlePath = join(__dirname, '..', 'mpr-ui.js');
@@ -4923,6 +4924,55 @@ test('F008: provider-aware login controls render only enabled providers', () => 
       );
     });
   });
+});
+
+test('Apple sign-in embeds the Apple-provided artwork without a network request', () => {
+  resetEnvironment();
+  loadLibrary();
+  const { element, buttonHost } = createLoginButtonHarness({ accounts: { id: {} } });
+  element.setAttribute('auth-config', JSON.stringify(createAppleAuthConfig()));
+  element.connectedCallback();
+
+  const action = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'apple');
+  const mark = getStubNodeByAttribute(action, 'data-mpr-auth-provider-mark', 'apple');
+  const match = mark.innerHTML.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/);
+  assert.ok(match, 'Apple action renders an embedded PNG');
+  const artwork = Buffer.from(match[1], 'base64');
+  assert.equal(createHash('sha256').update(artwork).digest('hex'), '3d185e8f74b4d47361ec7b072f79065589937d9331be265ae4e5adc52a894cdd');
+  assert.equal(mark.getAttribute('aria-hidden'), 'true');
+  assert.equal(action.getAttribute('aria-label'), 'Sign in with Apple');
+});
+
+test('literal Apple return targets accept only same-origin app paths with ordinary queries', () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const returnTo = '/app/?billing_plan=pro&label=Apple%2bSign%20In+Plan';
+  const configured = library.createAuthOptions(createAppleAuthConfig({ appleReturnTo: returnTo }));
+  assert.equal(configured.providers.apple.returnTo, returnTo);
+
+  for (const invalidTarget of [
+    '//external.invalid/app?billing_plan=pro',
+    '/app/?billing_plan=pro#receipt',
+    '/app/?billing_plan=pro\n',
+    '/app/?%63ode=fixture',
+    '/app/?billing_plan=pro&state=fixture',
+    '/app/?return_to=%2Fother',
+  ]) {
+    assert.throws(
+      () => library.createAuthOptions(createAppleAuthConfig({ appleReturnTo: invalidTarget })),
+      { code: 'mpr-ui.auth.config_value_invalid' },
+      JSON.stringify(invalidTarget),
+    );
+  }
+  for (const endpoint of [
+    { appleStartPath: '/auth/apple/start?mode=demo' },
+    { sessionPath: '/auth/session?mode=demo' },
+  ]) {
+    assert.throws(
+      () => library.createAuthOptions(createAppleAuthConfig(endpoint)),
+      { code: 'mpr-ui.auth.config_value_invalid' },
+    );
+  }
 });
 
 test('F008: Apple provider action is inspectable and navigation is explicit', async () => {

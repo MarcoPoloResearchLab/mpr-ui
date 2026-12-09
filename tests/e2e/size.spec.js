@@ -293,9 +293,19 @@ test.describe('Authentication provider control sizing', () => {
       const googleMetrics = metrics.buttons.find(
         (buttonMetrics) => buttonMetrics.provider === 'google',
       );
-      expect(appleMetrics?.backgroundColor, viewportCase.name).toBe('rgb(0, 0, 0)');
-      expect(googleMetrics?.backgroundColor, viewportCase.name).toBe('rgb(0, 0, 0)');
-      expect(googleMetrics?.borderColor, viewportCase.name).toBe('rgb(142, 145, 143)');
+      const emailMetrics = metrics.buttons.find(
+        (buttonMetrics) => buttonMetrics.provider === 'email',
+      );
+      if (!appleMetrics || !googleMetrics || !emailMetrics) {
+        throw new Error('Expected all three provider controls.');
+      }
+      expect(appleMetrics.left - googleMetrics.right, viewportCase.name)
+        .toBeGreaterThanOrEqual(appleMetrics.height / 10);
+      expect(emailMetrics.left - appleMetrics.right, viewportCase.name)
+        .toBeGreaterThanOrEqual(appleMetrics.height / 10);
+      expect(appleMetrics.backgroundColor, viewportCase.name).toBe('rgb(0, 0, 0)');
+      expect(googleMetrics.backgroundColor, viewportCase.name).toBe('rgb(0, 0, 0)');
+      expect(googleMetrics.borderColor, viewportCase.name).toBe('rgb(142, 145, 143)');
 
       const emailButton = controls.locator('[data-mpr-auth-action="email"]');
       const googleButton = controls.locator('[data-mpr-auth-action="google"] button');
