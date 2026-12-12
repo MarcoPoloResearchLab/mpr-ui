@@ -32,6 +32,7 @@ Theme controls support a switch, an ordered cycle, or four named choices in a qu
 The workspace components provide layout and interaction events.
 Application code supplies data, filters, pagination, and domain actions.
 The optional [product directory](docs/product-catalog.md) supplies a shared catalog for web and native consumers.
+The standalone [reader synchronization module](docs/reader-synchronization.md) identifies the words to highlight during narration on web and mobile.
 
 ## Quick start
 
