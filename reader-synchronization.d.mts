@@ -14,13 +14,13 @@ export interface ReaderSynchronizationInput {
 export interface ReaderSynchronization {
   /** Throws if the word ID is absent. */
   readonly indexForToken: (wordId: string) => number;
-  /** Returns -1 during silence. */
+  /** Returns -1 during silence. Throws for a nonfinite position. */
   readonly activeIndex: (positionMs: number) => number;
   /** Throws for an invalid cue index. */
   readonly wordIdsForCue: (index: number) => readonly string[];
-  /** Returns the first boundary strictly after the position, or null. */
+  /** Returns the first boundary strictly after the position, or null. Throws for a nonfinite position. */
   readonly nextBoundaryMs: (positionMs: number) => number | null;
 }
 
-/** Validate the entire narration and build an immutable index. */
+/** Validate the entire narration and build an immutable index. Throws with the path of the first invalid field. */
 export function createReaderSynchronization(input: ReaderSynchronizationInput): ReaderSynchronization;
