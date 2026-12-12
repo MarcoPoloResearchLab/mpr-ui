@@ -2,10 +2,12 @@
 import { createReaderSynchronization } from '../reader-synchronization.mjs';
 
 const MS_PER_SECOND = 1000;
+/** @type {readonly ('starts' | 'ends')[]} */
+const ALIGNMENT_TIME_FIELDS = Object.freeze(['starts', 'ends']);
 
-/** @param {number} seconds */
-function milliseconds(seconds) {
-  if (!Number.isFinite(seconds)) throw new TypeError('Expected finite seconds');
+/** @param {number} seconds @param {string} path */
+function milliseconds(seconds, path) {
+  if (!Number.isFinite(seconds)) throw new TypeError(`${path} must be finite seconds`);
   return seconds * MS_PER_SECOND;
 }
 
@@ -16,11 +18,11 @@ function milliseconds(seconds) {
  */
 export function kamuReader(publication, tokens) {
   return createReaderSynchronization({
-    durationMs: milliseconds(publication.durationSeconds),
+    durationMs: milliseconds(publication.durationSeconds, 'durationSeconds'),
     wordIds: tokens.filter(token => token.kind === 'word').map(token => token.token_id),
-    cues: publication.cues.map(cue => ({
-      startMs: milliseconds(cue.start),
-      endMs: milliseconds(cue.end),
+    cues: publication.cues.map((cue, index) => ({
+      startMs: milliseconds(cue.start, `cues[${index}].start`),
+      endMs: milliseconds(cue.end, `cues[${index}].end`),
       wordIds: cue.token_ids,
     })),
   });
@@ -35,12 +37,17 @@ export function kamuReader(publication, tokens) {
  */
 export function tellTaleReader(text, alignment, words, durationMs) {
   if (alignment.characters.join('') !== text) throw new Error('Alignment differs from Story text');
+  for (const field of ALIGNMENT_TIME_FIELDS) {
+    if (alignment[field].length !== alignment.characters.length) {
+      throw new Error(`alignment.${field} must have one time per character`);
+    }
+  }
   return createReaderSynchronization({
     durationMs,
     wordIds: words.map(word => word.id),
-    cues: words.map(word => ({
-      startMs: milliseconds(alignment.starts[word.start]),
-      endMs: milliseconds(alignment.ends[word.end - 1]),
+    cues: words.map((word, index) => ({
+      startMs: milliseconds(alignment.starts[word.start], `alignment.starts[${word.start}] for words[${index}]`),
+      endMs: milliseconds(alignment.ends[word.end - 1], `alignment.ends[${word.end - 1}] for words[${index}]`),
       wordIds: [word.id],
     })),
   });
@@ -68,11 +75,11 @@ export function playbackHighlighter(readClock, highlight, timers) {
   function synchronize() {
     cancel();
     const { reader, positionMs, playing, rate } = readClock();
+    if (!Number.isFinite(rate) || rate < 0) throw new RangeError('Expected a finite, nonnegative playback rate');
     const index = reader.activeIndex(positionMs);
     highlight(index === -1 ? [] : reader.wordIdsForCue(index));
     const next = reader.nextBoundaryMs(positionMs);
-    if (!playing || next === null) return;
-    if (!Number.isFinite(rate) || rate <= 0) throw new RangeError('Expected a positive playback rate');
+    if (!playing || rate === 0 || next === null) return;
     const current = generation;
     pending = timers.setTimeout(() => {
       if (generation === current) synchronize();

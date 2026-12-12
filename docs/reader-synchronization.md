@@ -55,6 +55,7 @@ A JavaScript string offset can differ from an entry index, for example after an 
 
 `tellTaleReader(text, alignment, words, durationMs)` illustrates the conversion.
 For each verified range, take the first entry's start and the last entry's end.
+The alignment must have one start time and one end time for each entry. Conversion errors name the entry and the word.
 In the service, send these measured times with the corresponding text ranges.
 For a recording with only paragraph times, keep paragraph navigation and leave individual words unmarked.
 
@@ -73,7 +74,7 @@ const highlighter = playbackHighlighter(
   () => ({
     reader,
     positionMs: audio.currentTime * 1000,
-    playing: !audio.paused && !audio.ended && !audio.seeking,
+    playing: !audio.paused && !audio.ended && !audio.seeking && audio.readyState >= audio.HAVE_FUTURE_DATA,
     rate: audio.playbackRate,
   }),
   ids => {
@@ -83,7 +84,7 @@ const highlighter = playbackHighlighter(
   },
   window,
 );
-const events = ['playing', 'pause', 'seeking', 'seeked', 'ratechange', 'timeupdate', 'ended'];
+const events = ['playing', 'waiting', 'pause', 'seeking', 'seeked', 'ratechange', 'timeupdate', 'ended'];
 for (const event of events) audio.addEventListener(event, highlighter.synchronize);
 highlighter.synchronize();
 
@@ -97,6 +98,8 @@ function detach() {
 Here `audio` is the player and `paragraph` contains one span per occurrence. Style the active class in the application.
 Each synchronization cancels the old timer, reads the clock and selects the words again.
 Pause retains the selection at the paused position.
+While the player waits for data or plays at rate 0, the selection stays and no timer runs. The next `playing` or `ratechange` event starts the timer again.
+A negative or nonfinite rate throws a `RangeError`.
 Before changing sources, call `detach()`. Bind the new verified reader and player, then synchronize immediately.
 On mobile, read the live player position on each callback and synchronize again when an asynchronous seek completes.
 
