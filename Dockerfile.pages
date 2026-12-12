@@ -1,6 +1,8 @@
 FROM scratch
 COPY index.html mpr-ui.js mpr-ui.css mpr-ui-config.js README.md ARCHITECTURE.md CHANGELOG.md /
 COPY product-catalog.mjs product-directory.css /
+COPY reader-synchronization.mjs reader-synchronization.d.mts /
+COPY docs/reader-synchronization.md docs/reader-adapters.mjs /docs/
 COPY data/product-catalog.json /data/
 COPY docs/product-catalog.md docs/product-catalog-verification.json /docs/
 COPY demo/constants.js demo/demo.js demo/demo.css demo/demo-user.svg demo/config-ui.yaml /demo/
