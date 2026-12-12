@@ -19,8 +19,12 @@ test('Kamu preserves all token IDs and converts measured seconds without roundin
   for (const [position, index] of positions) assert.equal(reader.activeIndex(position), index);
   assert.equal(reader.nextBoundaryMs(99), 99.5);
   assert.deepEqual(reader.wordIdsForCue(0), input.cues[0].wordIds);
-  const invalid = JSON.parse('{"durationSeconds":"0.35"}');
-  assert.throws(() => kamuReader(invalid, tokens), /seconds/);
+  for (const [invalid, message] of [
+    [{...publication, durationSeconds: '0.35'}, /^TypeError: durationSeconds must be finite seconds$/],
+    [{...publication, cues: [{...publication.cues[0], end: null}]}, /^TypeError: cues\[0\]\.end must be finite seconds$/],
+  ]) {
+    assert.throws(() => kamuReader(JSON.parse(JSON.stringify(invalid)), tokens), message);
+  }
 });
 
 test('TellTale selects repeated words by exact alignment entries, excluding punctuation', async () => {
@@ -43,6 +47,14 @@ test('TellTale selects repeated words by exact alignment entries, excluding punc
   assert.deepEqual(reader.wordIdsForCue(0), ['first']);
   assert.deepEqual(reader.wordIdsForCue(1), ['second']);
   assert.throws(() => tellTaleReader(text.normalize(), alignment, words, input.durationMs), /text/);
+  for (const [invalidAlignment, invalidWords, message] of [
+    [{...alignment, starts: alignment.starts.slice(1)}, words, /^Error: alignment\.starts must have one time per character$/],
+    [{...alignment, ends: alignment.ends.slice(1)}, words, /^Error: alignment\.ends must have one time per character$/],
+    [alignment, [{ id: 'past', start: 10, end: 12 }], /^TypeError: alignment\.ends\[11\] for words\[0\] must be finite seconds$/],
+    [alignment, [{ id: 'before', start: -1, end: 1 }], /^TypeError: alignment\.starts\[-1\] for words\[0\] must be finite seconds$/],
+  ]) {
+    assert.throws(() => tellTaleReader(text, invalidAlignment, invalidWords, input.durationMs), message);
+  }
 });
 
 test('the application timer follows the live clock between updates and across changes', async () => {
@@ -105,4 +117,32 @@ test('the application timer follows the live clock between updates and across ch
   assert.equal(pending.size, 0);
   afterDispose();
   assert.equal(pending.size, 0);
+});
+
+test('the application timer waits at a zero rate and rejects invalid rates before highlighting', async () => {
+  const { createReaderSynchronization } = await import('../reader-synchronization.mjs');
+  const { playbackHighlighter } = await examples;
+  const reader = createReaderSynchronization(input);
+  let clock = { reader, positionMs: 110, playing: true, rate: 0 };
+  const delays = [];
+  const selections = [];
+  const timer = playbackHighlighter(() => clock, ids => selections.push(ids), {
+    setTimeout(callback, delay) {
+      delays.push(delay);
+      return callback;
+    },
+    clearTimeout() {},
+  });
+  timer.synchronize();
+  assert.deepEqual(selections, [['word-1', 'word-2']]);
+  assert.deepEqual(delays, []);
+  clock = {...clock, rate: 1};
+  timer.synchronize();
+  assert.deepEqual(delays, [30]);
+  for (const [playing, rate] of [[true, -1], [true, NaN], [false, Infinity]]) {
+    clock = {...clock, playing, rate};
+    assert.throws(() => timer.synchronize(), /^RangeError: Expected a finite, nonnegative playback rate$/);
+  }
+  assert.equal(selections.length, 2);
+  timer.dispose();
 });
