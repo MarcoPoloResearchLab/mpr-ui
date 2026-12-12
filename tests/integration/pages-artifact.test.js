@@ -10,6 +10,7 @@ const test = require('node:test');
 const { chromium, expect } = require('@playwright/test');
 const yaml = require('js-yaml');
 const { googleIdentityStub } = require('../e2e/support/fixturePage');
+const readerFixture = require('../fixtures/reader-synchronization.json');
 
 const REPOSITORY_ROOT = resolve(__dirname, '../..');
 const PUBLIC_ORIGIN = 'https://ui.mprlab.com';
@@ -19,6 +20,10 @@ const YAML_PARSER_URL = 'https://cdn.jsdelivr.net/npm/js-yaml@5.4.1/dist/browser
 const YAML_PARSER = readFileSync(resolve(REPOSITORY_ROOT, 'node_modules/js-yaml/dist/browser/js-yaml.umd.min.js'));
 const AUTH_PAGE = '/demo/tauth-demo.html';
 const AUTH_CONFIG = '/demo/config-ui.yaml';
+const READER_FILES = Object.freeze([
+  'reader-synchronization.mjs', 'reader-synchronization.d.mts',
+  'docs/reader-synchronization.md', 'docs/reader-adapters.mjs',
+]);
 const DEMO_PAGES = Object.freeze([
   '/', '/demo/components.html', '/demo/entity-workspace.html', AUTH_PAGE,
 ]);
@@ -55,7 +60,52 @@ function contentInventory(directory) {
   ]));
 }
 
-test('Pages exports the four demo routes and confines live auth controls to Authentication', async () => {
+/** @param {import('@playwright/test').BrowserContext} context */
+async function verifyReaderExample(context) {
+  const page = await context.newPage();
+  try {
+    const url = PUBLIC_ORIGIN + '/reader-fixture';
+    await page.route(url, route => route.fulfill({ contentType: 'text/html', body: '<p></p>' }));
+    await page.goto(url);
+    const results = await page.evaluate(async ({ input, tokens, positions }) => {
+      const { createReaderSynchronization } = await import(new URL('/reader-synchronization.mjs', location.href).href);
+      const { playbackHighlighter } = await import(new URL('/docs/reader-adapters.mjs', location.href).href);
+      const reader = createReaderSynchronization(input);
+      const paragraph = document.querySelector('p');
+      const spans = tokens.map(token => {
+        const span = document.createElement('span');
+        span.textContent = token.value;
+        paragraph.append(span);
+        return span;
+      });
+      let positionMs = 0;
+      const timer = playbackHighlighter(
+        () => ({ reader, positionMs, playing: false, rate: 1 }),
+        ids => spans.forEach((span, index) => {
+          span.classList.toggle('active', ids.includes(tokens[index].token_id));
+        }),
+        window,
+      );
+      const observations = positions.map(([position]) => {
+        positionMs = position;
+        timer.synchronize();
+        const ids = tokens.flatMap((token, index) => spans[index].classList.contains('active') ? [token.token_id] : []);
+        return [reader.activeIndex(position), reader.nextBoundaryMs(position), ids];
+      });
+      timer.dispose();
+      return observations;
+    }, readerFixture);
+    assert.deepEqual(results, readerFixture.positions.map(([, index, next]) =>
+      [index, next, index === -1 ? [] : readerFixture.input.cues[index].wordIds]));
+    await expect(page.locator('p')).toHaveText(readerFixture.tokens.map(token => token.value).join(''));
+    await expect(page.locator('.active')).toHaveText(['Cafe\u0301', 'go']);
+    await expect(page.locator('.active').first()).toBeVisible();
+  } finally {
+    await page.close();
+  }
+}
+
+test('Pages ships the reader, exports four demos and confines live auth controls to Authentication', async () => {
   const temporaryRoot = mkdtempSync(resolve(tmpdir(), 'mpr-ui-pages-'));
   const artifactRoot = resolve(temporaryRoot, 'first');
   try {
@@ -71,13 +121,14 @@ test('Pages exports the four demo routes and confines live auth controls to Auth
     assert.deepEqual(demoPages, DEMO_PAGES.map((path) => path === '/' ? 'index.html' : path.slice(1)).sort());
     assert.deepEqual(artifactInventory, contentInventory(resolve(temporaryRoot, 'second')));
     for (const artifactPath of artifactPaths) {
+      if (READER_FILES.includes(artifactPath)) continue;
       assert.match(artifactPath, /^(?:index\.html|mpr-ui(?:-config)?\.js|mpr-ui\.css|product-catalog\.mjs|product-directory\.css|data\/product-catalog\.json|README\.md|ARCHITECTURE\.md|CHANGELOG\.md|LICENSE|COMMERCIAL_LICENSE\.md|CONTRIBUTOR_LICENSE\.md|(?:demo|docs)\/[^/]+\.(?:html|js|css|svg|json|yaml|md))$/);
       assert.doesNotMatch(artifactPath, /(?:tauth-config|bootstrap|\.env|test|release_helper)/);
     }
     for (const requiredPath of ['index.html', 'mpr-ui.js', 'demo/config-ui.yaml', 'docs/custom-elements.md', 'product-catalog.mjs', 'product-directory.css', 'data/product-catalog.json', 'docs/product-catalog.md', 'docs/maintainer-guide.md', 'docs/auth-form-locales.md', 'LICENSE', 'COMMERCIAL_LICENSE.md', 'CONTRIBUTOR_LICENSE.md']) {
       assert.ok(artifactInventory[requiredPath], requiredPath);
     }
-    for (const asset of ['product-catalog.mjs', 'product-directory.css', 'data/product-catalog.json']) {
+    for (const asset of [...READER_FILES, 'product-catalog.mjs', 'product-directory.css', 'data/product-catalog.json']) {
       assert.deepEqual(readFileSync(resolve(artifactRoot, asset)), readFileSync(resolve(REPOSITORY_ROOT, asset)));
     }
     const config = yaml.load(readFileSync(resolve(artifactRoot, 'demo/config-ui.yaml'), 'utf8'));
@@ -132,6 +183,7 @@ test('Pages exports the four demo routes and confines live auth controls to Auth
         assert.equal(pathname, '/auth/session');
         await route.fulfill({ status: 204, headers });
       });
+      await verifyReaderExample(context);
       const page = await context.newPage();
       const pageErrors = [];
       const failedSiteResponses = [];
