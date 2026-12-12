@@ -4,6 +4,8 @@
 /** @typedef {import('./reader-synchronization.mjs').ReaderSynchronizationInput} ReaderSynchronizationInput */
 /** @typedef {import('./reader-synchronization.mjs').ReaderSynchronization} ReaderSynchronization */
 
+const MIDPOINT_DIVISOR = 2;
+
 /** @param {unknown} value @param {string} path */
 function requireSequence(value, path) {
   if (!Array.isArray(value) || value.length === 0) {
@@ -29,7 +31,7 @@ function firstLaterCue(cues, positionMs) {
   let low = 0;
   let high = cues.length;
   while (low < high) {
-    const middle = Math.floor((low + high) / 2);
+    const middle = Math.floor((low + high) / MIDPOINT_DIVISOR);
     if (cues[middle].startMs <= positionMs) low = middle + 1;
     else high = middle;
   }
