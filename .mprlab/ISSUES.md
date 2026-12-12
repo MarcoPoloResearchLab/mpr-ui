@@ -1177,6 +1177,60 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   Final CI passed 212 unit tests, 274 browser tests, coverage checks, and the Pages artifact test.
   Independent review found no remaining defects.
 
+- [x] [F015] Add a JavaScript module for word highlighting during narration.
+  Goal:
+  - One module can identify the active words at each audio position for Kamu and TellTale on web and mobile clients.
+  - A cue is a time interval for one or more words in the text.
+  - Kamu uses `shared/reader-synchronization.js` on the web. The mobile client has a second search function, `findActiveReadAlongCue`, in `mobile/App.js`.
+  - The local Kamu sample contains 17,114 cues for 22 stories. Of these, 260 contain more than one word.
+  - In this sample, 7,498 cues are shorter than 250 ms. A short cue can start and stop between two mobile updates.
+  - TellTale receives character times in `services/story/internal/application/listen_worker.go`. The function `listenParagraphCues` in `services/story/internal/application/listen_audio.go` supplies only paragraph times.
+  Requirements:
+  - Use the binary search and word index from Kamu in `reader-synchronization.mjs`.
+  - Make the module operate without `window`, `document`, `mpr-ui.js`, React, Expo, or network access.
+  - Supply `createReaderSynchronization({durationMs, wordIds, cues})` as the public entry point.
+  - Give each occurrence of a word a different identifier in `wordIds`. Keep the text sequence.
+  - Use `{startMs, endMs, wordIds}` for each cue. Use milliseconds for all times.
+  - Validate the input at the public entry point. Reject empty input sequences and cues without words.
+  - Accept only finite times with `0 <= startMs < endMs <= durationMs`.
+  - For each cue after cue `0`, reject the cue if `startMs < previous.endMs`. Accept intervals of silence between cues.
+  - Verify that the sequence of all word identifiers in the cues is the same as `wordIds`.
+  - If an input is incorrect, give an error that identifies the field and the applicable cue.
+  - Make an immutable index from the input. Supply `indexForToken(wordId)` to get the cue index for a word.
+  - Use a binary search in `activeIndex(positionMs)` for playback and for each seek.
+  - Use `startMs <= positionMs < endMs` for the active cue.
+  - Supply `wordIdsForCue(index)` to get all word identifiers for that cue.
+  - If no cue is active, give `-1` as the result of `activeIndex(positionMs)`.
+  - Supply `nextBoundaryMs(positionMs)` to find the next cue start or end after the specified position.
+  - If there is no next boundary, give `null` as the result.
+  - Keep the audio clock, timer, text layout, word highlighting, and scroll position in each application.
+  - Keep the checks for text and audio identity in the application adapters.
+  Deliverables:
+  - Supply the module, public type definitions, unit tests, and an example for each application adapter.
+  - Include the module in the GitHub Pages artifact.
+  - Write the procedure to verify the SHA-256 of a module snapshot for offline mobile clients.
+  - Show how the Kamu adapter can change seconds to milliseconds and keep all word identifiers in each cue.
+  - Show how TellTale can get word times from character times and keep paragraph times for navigation.
+  - Show why TellTale must supply measured word times. Paragraph times cannot identify the active word.
+  - Keep application and service changes in the Kamu and TellTale repositories.
+  - Show how to set a timer for the next boundary from the audio position and the playback rate.
+  - Show how to cancel the timer on pause, seek, rate change, or audio source change.
+  - After each change or timer event, use the audio clock to select the active cue again.
+  Validation:
+  - Use the same test data for a browser and a runtime without browser globals.
+  - Use two words for `[100, 140)` and one word for `[200, 300)`.
+  - Verify `activeIndex(99) === -1`, `activeIndex(100) === 0`, `activeIndex(140) === -1`, `activeIndex(200) === 1`, and `activeIndex(300) === -1`.
+  - Verify `nextBoundaryMs(100) === 140`, `nextBoundaryMs(140) === 200`, and `nextBoundaryMs(300) === null`.
+  - After a seek from `250` to `110`, verify that the two words in cue `0` are active again.
+  - If two cues have the same boundary, verify that only the cue that starts there is active.
+  - Use a test clock to verify the start and end of a 40 ms cue between two 250 ms updates.
+  - Verify the word selection after a pause, playback start, rate change, timer delay, and audio source change.
+  - Verify different identifiers for two occurrences of the same word in text with punctuation and Unicode combining marks.
+  - Verify that the module rejects missing, unknown, duplicate, and out-of-sequence word identifiers.
+  - Verify that the module rejects empty cues, nonfinite times, cue overlap, and end times after `durationMs`.
+  - Verify that changes to the input after validation cannot change the index.
+  - Do the tests with `make test-unit` and `make test-pages`. Verify the browser example with Playwright.
+
 ## Planning
 
 No active issues.
