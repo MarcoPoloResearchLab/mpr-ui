@@ -3,8 +3,9 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
+const yaml = require('js-yaml');
 
 const repoRoot = join(__dirname, '..');
 const packageJson = JSON.parse(
@@ -14,10 +15,11 @@ const packageLockJson = JSON.parse(
   readFileSync(join(repoRoot, 'package-lock.json'), 'utf8'),
 );
 const makefile = readFileSync(join(repoRoot, 'Makefile'), 'utf8');
-const workflow = readFileSync(
-  join(repoRoot, '.github', 'workflows', 'ci.yml'),
-  'utf8',
-);
+const workflowDirectory = join(repoRoot, '.github', 'workflows');
+const unitTestWorkflowFile = 'unit-tests.yml';
+const unitTestCommand = 'make test';
+const defaultBranch = 'master';
+const forbiddenWorkflowCommand = /\bmake\s+(ci|deploy|release|publish)\b/;
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
 const integrationGuide = readFileSync(
   join(repoRoot, 'docs', 'integration-guide.md'),
@@ -116,22 +118,60 @@ test('MU-435: make ci runs the coverage gate before e2e', () => {
   );
 });
 
-test('MU-435: GitHub workflow routes CI through make ci', () => {
-  assert.match(
-    workflow,
-    /- name: Run make ci\s+run: make ci/,
-    'Expected the GitHub Actions workflow to use make ci so the coverage gate is enforced remotely',
+test('GitHub Actions runs the unit suite with make test for every pull request', () => {
+  assert.deepEqual(
+    readdirSync(workflowDirectory),
+    [unitTestWorkflowFile],
+    `Expected ${unitTestWorkflowFile} to be the only GitHub Actions workflow`,
   );
-  assert.doesNotMatch(
-    workflow,
-    /run:\s+npm run test:unit/,
-    'Expected the GitHub Actions workflow to stop bypassing make ci for unit tests',
+  const workflow = yaml.load(
+    readFileSync(join(workflowDirectory, unitTestWorkflowFile), 'utf8'),
   );
-  assert.doesNotMatch(
-    workflow,
-    /run:\s+npm run test:e2e/,
-    'Expected the GitHub Actions workflow to stop bypassing make ci for e2e tests',
+  assert.deepEqual(
+    Object.keys(workflow.on).sort(),
+    ['pull_request', 'push'],
+    'Expected the unit-test workflow to run only for pull requests and pushes',
   );
+  assert.equal(
+    workflow.on.pull_request,
+    null,
+    'Expected the unit-test workflow to run for every pull request without filters',
+  );
+  assert.deepEqual(
+    workflow.on.push,
+    { branches: [defaultBranch] },
+    `Expected the unit-test workflow to run for every push to ${defaultBranch}`,
+  );
+  assert.deepEqual(
+    workflow.permissions,
+    { contents: 'read' },
+    'Expected the unit-test workflow to grant only read access to repository contents',
+  );
+
+  const jobs = Object.values(workflow.jobs);
+  assert.equal(jobs.length, 1, 'Expected the unit-test workflow to declare one job');
+  const [job] = jobs;
+  ['permissions', 'if', 'continue-on-error'].forEach((key) => {
+    assert.equal(job[key], undefined, `Expected the unit-test job to omit ${key}`);
+  });
+  const commands = job.steps.filter((step) => 'run' in step);
+  const unitTestSteps = commands.filter((step) => step.run === unitTestCommand);
+  assert.equal(unitTestSteps.length, 1, `Expected the unit-test job to run ${unitTestCommand} once`);
+  assert.equal(
+    commands[commands.length - 1],
+    unitTestSteps[0],
+    `Expected ${unitTestCommand} to be the last command of the unit-test job`,
+  );
+  ['if', 'continue-on-error'].forEach((key) => {
+    assert.equal(unitTestSteps[0][key], undefined, `Expected the ${unitTestCommand} step to omit ${key}`);
+  });
+  commands.forEach((step) => {
+    assert.doesNotMatch(
+      step.run,
+      forbiddenWorkflowCommand,
+      'Expected the unit-test workflow to leave make ci, release, publish, and deploy to local and Gateway operations',
+    );
+  });
 });
 
 test('release metadata stays aligned and MPR Lab docs use the current CDN contract', () => {

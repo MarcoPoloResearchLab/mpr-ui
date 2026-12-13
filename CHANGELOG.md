@@ -54,6 +54,7 @@
 - Rejected credential callbacks that are missing an attempt nonce and surface nonce/GIS preparation failures through auth and header error events.
 
 ### Testing 🧪
+- Replaced the `make ci` GitHub Actions workflow with the `Unit tests` workflow. It runs `make test` on a GitHub-hosted runner for every pull request and every push to `master`. `make ci` stays the final local gate.
 - Added browser acceptance for the owned email panel, account-creation request, mode changes, and compact viewport containment.
 - Added browser coverage for dropdown placement, section modes, focus return, closure behavior, events, and footer composition.
 - Added a same-origin iframe regression for cross-realm `Request` method and body preservation.
