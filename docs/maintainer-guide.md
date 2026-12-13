@@ -19,6 +19,8 @@ make ci
 ```
 
 `make ci` runs lint and format targets, Node tests, coverage checks, Playwright acceptance, and the static Pages artifact check.
+GitHub Actions runs `make test`, the Node tests and Playwright acceptance, for every pull request and every push to `master`.
+It does not replace the final local `make ci` gate.
 The lint and format targets run their npm scripts when those scripts exist.
 The Pages check requires Docker and an installed Playwright browser.
 The default browser suite excludes the optional live demo tests.
