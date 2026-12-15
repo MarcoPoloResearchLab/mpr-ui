@@ -27,21 +27,41 @@
     APPLE: "apple",
     PASSWORD: "password",
   });
-  var APPLE_RETURN_TARGET_POLICIES = Object.freeze({
+  var AUTH_RETURN_TARGET_POLICIES = Object.freeze({
     CURRENT_URL: "current-url",
     CURRENT_ORIGIN: "current-origin",
   });
   // The standalone loader validates the same callback parameter names as the bundle.
-  var APPLE_RETURN_QUERY_KEYS = Object.freeze([
+  var AUTH_RETURN_QUERY_KEYS = Object.freeze([
     "code",
     "state",
+    "nonce",
+    "nonce_token",
+    "code_verifier",
+    "code_challenge",
+    "code_challenge_method",
+    "client_id",
+    "redirect_uri",
     "id_token",
+    "google_id_token",
     "access_token",
     "refresh_token",
     "client_secret",
+    "token",
+    "credential",
+    "password",
+    "authorization",
+    "signature",
+    "signed_request",
     "user",
     "error",
     "error_description",
+    "error_uri",
+    "scope",
+    "iss",
+    "authuser",
+    "prompt",
+    "auth_error",
     "session_state",
     "tenant_id",
     "return_to",
@@ -66,13 +86,13 @@
     "loginPath",
     "noncePath",
   ]);
-  var APPLE_PROVIDER_KEYS = Object.freeze([
+  var REDIRECT_PROVIDER_KEYS = Object.freeze([
     "enabled",
     "startPath",
     "returnTo",
-    "label",
   ]);
-  var PASSWORD_PROVIDER_KEYS = Object.freeze(["enabled"]);
+  var APPLE_PROVIDER_KEYS = Object.freeze(REDIRECT_PROVIDER_KEYS.concat("label"));
+  var PASSWORD_PROVIDER_KEYS = Object.freeze(["enabled", "navigateTo"]);
   var AUTH_PASSWORD_KEYS = Object.freeze([
     "loginPath",
     "signupPath",
@@ -279,23 +299,26 @@
     return value;
   }
 
-  function requireAppleReturnTargetPolicy(source, key, scope) {
+  function requireAuthNavigationTarget(source, key, scope) {
     var value = requireString(source, key, scope);
     if (!/\p{Cc}/u.test(source[key])) {
       if (
-        value === APPLE_RETURN_TARGET_POLICIES.CURRENT_URL ||
-        value === APPLE_RETURN_TARGET_POLICIES.CURRENT_ORIGIN
+        key === "returnTo" &&
+        (value === AUTH_RETURN_TARGET_POLICIES.CURRENT_URL ||
+          value === AUTH_RETURN_TARGET_POLICIES.CURRENT_ORIGIN)
       ) {
         return value;
       }
       var target = parseSameOriginNavigationTarget(value);
-      if (target && !APPLE_RETURN_QUERY_KEYS.some(function hasReservedKey(queryKey) {
-        return target.searchParams.has(queryKey);
-      })) {
+      if (target && !Array.from(target.searchParams.keys()).some(isReservedAuthQueryKey)) {
         return value;
       }
     }
     throw new Error(CONFIG_FILE_LABEL + " invalid " + scope + "." + key);
+  }
+
+  function isReservedAuthQueryKey(key) {
+    return AUTH_RETURN_QUERY_KEYS.includes(key.toLowerCase());
   }
 
   function rejectDisabledProviderSettings(providerPayload, scope) {
@@ -311,11 +334,19 @@
       AUTH_PROVIDER_IDS.GOOGLE,
       SECTION_AUTH_PROVIDERS,
     );
-    rejectUnknownKeys(providerPayload, GOOGLE_PROVIDER_KEYS, scope);
+    var redirect = Object.prototype.hasOwnProperty.call(providerPayload, "startPath");
+    rejectUnknownKeys(providerPayload, redirect ? REDIRECT_PROVIDER_KEYS : GOOGLE_PROVIDER_KEYS, scope);
     var enabled = requireBoolean(providerPayload, "enabled", scope);
     if (!enabled) {
       rejectDisabledProviderSettings(providerPayload, scope);
       return Object.freeze({ enabled: false });
+    }
+    if (redirect) {
+      return Object.freeze({
+        enabled: true,
+        startPath: requireNavigationPath(providerPayload, "startPath", scope),
+        returnTo: requireAuthNavigationTarget(providerPayload, "returnTo", scope),
+      });
     }
     return Object.freeze({
       enabled: true,
@@ -345,7 +376,7 @@
     return Object.freeze({
       enabled: true,
       startPath: requireNavigationPath(providerPayload, "startPath", scope),
-      returnTo: requireAppleReturnTargetPolicy(providerPayload, "returnTo", scope),
+      returnTo: requireAuthNavigationTarget(providerPayload, "returnTo", scope),
       label: label,
     });
   }
@@ -358,9 +389,17 @@
       SECTION_AUTH_PROVIDERS,
     );
     rejectUnknownKeys(providerPayload, PASSWORD_PROVIDER_KEYS, scope);
-    return Object.freeze({
-      enabled: requireBoolean(providerPayload, "enabled", scope),
-    });
+    var enabled = requireBoolean(providerPayload, "enabled", scope);
+    if (!enabled) {
+      rejectDisabledProviderSettings(providerPayload, scope);
+    }
+    if (Object.prototype.hasOwnProperty.call(providerPayload, "navigateTo")) {
+      return Object.freeze({
+        enabled: true,
+        navigateTo: requireAuthNavigationTarget(providerPayload, "navigateTo", scope),
+      });
+    }
+    return Object.freeze({ enabled: enabled });
   }
 
   function buildAuthPathConfig(authPayload, sectionKey, allowedKeys, scope, optionalKeys) {
@@ -482,7 +521,10 @@
       SECTION_AUTH_ACCOUNT,
       [],
     );
-    if (providers.password.enabled && !password) {
+    if (providers.password.navigateTo && password) {
+      throw new Error(CONFIG_FILE_LABEL + " cannot combine auth.password with auth.providers.password.navigateTo");
+    }
+    if (providers.password.enabled && !password && !providers.password.navigateTo) {
       throw new Error(CONFIG_FILE_LABEL + " missing auth.password");
     }
     var normalizedConfig = {

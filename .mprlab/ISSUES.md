@@ -1231,6 +1231,20 @@ Format: `- [ ] [B042] (P1) {I007} Title`
   - Verify that changes to the input after validation cannot change the index.
   - Do the tests with `make test-unit` and `make test-pages`. Verify the browser example with Playwright.
 
+- [x] [F016] Show sign-in buttons in one row.
+  Goal:
+  - The row has one square button for each available sign-in method.
+  Requirements:
+  - Use the `icon-row` variant of `mpr-login-button` for Google, Apple, and email, in that sequence.
+  - Give each button an `aria-label` and a border.
+  - Keep a minimum distance of 5 px between the buttons.
+  - Accept one Google config for a TAuth redirect or for Google Identity Services.
+  - For email, use a local path in `navigateTo` or show `mpr-password-auth`.
+  Validation:
+  - Verify the button dimensions, keyboard sequence, and `aria-label` values.
+  - Verify each destination and the session status after a redirect.
+  - Verify that each config reader rejects incorrect combinations.
+
 ## Planning
 
 No active issues.

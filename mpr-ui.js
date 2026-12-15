@@ -39,13 +39,13 @@
     "loginPath",
     "noncePath",
   ]);
-  var AUTH_CONFIG_APPLE_KEYS = Object.freeze([
+  var AUTH_CONFIG_REDIRECT_KEYS = Object.freeze([
     "enabled",
     "startPath",
     "returnTo",
-    "label",
   ]);
-  var AUTH_CONFIG_PASSWORD_PROVIDER_KEYS = Object.freeze(["enabled"]);
+  var AUTH_CONFIG_APPLE_KEYS = Object.freeze(AUTH_CONFIG_REDIRECT_KEYS.concat("label"));
+  var AUTH_CONFIG_PASSWORD_PROVIDER_KEYS = Object.freeze(["enabled", "navigateTo"]);
   var AUTH_CONFIG_PASSWORD_KEYS = Object.freeze([
     "loginPath",
     "signupPath",
@@ -67,20 +67,40 @@
     "Sign up with Apple",
     "Continue with Apple",
   ]);
-  var APPLE_RETURN_TARGET_POLICY = Object.freeze({
+  var AUTH_RETURN_TARGET_POLICY = Object.freeze({
     CURRENT_URL: "current-url",
     CURRENT_ORIGIN: "current-origin",
   });
-  var APPLE_RETURN_QUERY_KEYS = Object.freeze([
+  var AUTH_RETURN_QUERY_KEYS = Object.freeze([
     "code",
     "state",
+    "nonce",
+    "nonce_token",
+    "code_verifier",
+    "code_challenge",
+    "code_challenge_method",
+    "client_id",
+    "redirect_uri",
     "id_token",
+    "google_id_token",
     "access_token",
     "refresh_token",
     "client_secret",
+    "token",
+    "credential",
+    "password",
+    "authorization",
+    "signature",
+    "signed_request",
     "user",
     "error",
     "error_description",
+    "error_uri",
+    "scope",
+    "iss",
+    "authuser",
+    "prompt",
+    "auth_error",
     "session_state",
     "tenant_id",
     "return_to",
@@ -95,7 +115,7 @@
     googleFailure: "Unable to start Google sign-in. Try again.",
     applePreparing: "Opening Apple sign-in…",
     appleFailure: "Unable to open Apple sign-in. Try again.",
-    passwordPreparing: "Email sign-in is ready.",
+    passwordPreparing: "Opening email sign-in…",
     passwordFailure: "Unable to open email sign-in. Try again.",
   });
   var AUTH_DIAGNOSTICS_LABELS = Object.freeze({
@@ -490,6 +510,100 @@
     "/6/wU0raHw0CQL4CWGEApZQwmUwu7h+8vb3h6ekJLy8vaJoGHx8feHh4uPjaEMJgNt3V3+XjI4QgMcbPq3C73V78eapzTqqq" +
     "khij5JwlxihVVamfw/ExqB//jbHR7gcPJQMmZ8DkDJicAZMzYHIGTM6AyRkwOQMmZ8DkDJicAZMzYHIGTM6AyRkwOQMmZ8Dk" +
     'DJicAZMzYHIGTM6AyRkwOQMmZ8DkDJicAZP7DkrpVBlkgUnvAAAAAElFTkSuQmCC" />';
+  var AUTH_PROVIDER_ICON_ROW_MARKUP = Object.freeze({
+    // Android + Web, light square, icon only, 3x, from the official download.
+    // https://developers.google.com/static/identity/images/signin-assets.zip
+    google:
+      '<img alt="" src="data:image/png;base64,' +
+      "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" +
+      "rkJggg==" +
+      '" />',
+    // https://appleid.cdn-apple.com/appleid/button/logo?size=44&color=white&border=false&border_radius=0&scale=2
+    apple:
+      '<img alt="" src="data:image/png;base64,' +
+      "iVBORw0KGgoAAAANSUhEUgAAAFgAAABYCAYAAABxlTA0AAAAAXNSR0IArs4c6QAAA0BJREFUeJztmtFx4jAQhjc3eZdTAUkF" +
+      "dgdSKggdGCoAKgAqcAk4FSRUYKUC3IHVgd3B3gMHEy6GZCb5vTbZb0YPBs9o9Vkjr9a6YWYmBcYf6QCuHRUMRgWDUcFgVDAY" +
+      "FQxGBYNRwWBUMBgVDEYFg1HBYFQwGBUMRgWDUcFgVDAYFQxGBYMZvOAQAk2nU3p4eKDX11fpcD5wKx3Ad1iv17RarY7XURQJ" +
+      "RtPOYAVPp1PK8/zkt/v7e6FoLsADZDabMRGdtNFoJB1WK4MTXFXVB7lExJvNRjq0VgYnOE3TD3LjOJYO6yw3zMM62XN3d0dN" +
+      "0xyvjTHkvackSQSjOs/g0rT3cq21VJZlb+USDTCLsNZSkiQ0Ho/JOScdzqf0aokoy5K22y2VZUlN05BzjpIkoaenp9b7Qwi0" +
+      "3W7Je3+c2VEUkXOO0jTtR14s+wrYUxQFO+daswMi4iiKeD6fs/eeq6riPM8v3n9oq9VKemjyWcRms/lU1Heac47ruhYbn6hg" +
+      "tNxDm0wmYmMUyyJCCLRYLOD9GGPIWgvv5yxST7Ztw4BoRVFIDZGZhZaIc9vdn27L5VJieCeICM6yDC63L8UfkTXYew/vYzwe" +
+      "w/v4CiKC3293UfxqwW9vb/A+erGLowEWe75KX75uXK3gsiylQyAiIcFdJP4hBHgfX+FqZ/Dz87N0CEQkJLiLArn3vpN08DNE" +
+      "BHdVKF8sFp2khJe42hlMtH/RPT4+ykqW2kKORqNO6hFE+4J9nuci4xR7yc3n8876apqGsizrrL8TRB4rM9d13dkMJpI7mCI2" +
+      "g6MoojRNO+nLGCNXmxB5rP+oqoqNMVddFxb/6LlcLuF14V/70ZN5vxYjM4qXlxfR8YkLZmbe7XYQubPZTHpo/RDM/POf8OM4" +
+      "Fl0aDvTmbNpkMqEQAq3X69b/4zgm59yxkH44ZnXuXu99P4ru0k/4f4qiYGvtcRamacq73a713rquOcsyttayMYattZxlWccR" +
+      "X6ZXh/+ukautB/cFFQxGBYNRwWBUMBgVDEYFg1HBYFQwGBUMRgWDUcFgVDAYFQxGBYNRwWBUMBgVDEYFg1HBYFQwGBUMRgWD" +
+      "UcFgVDAYFQxGBYNRwWBUMJi/onPUbMmDiz4AAAAASUVORK5CYII=" +
+      '" />',
+    email: AUTH_PROVIDER_CHOOSER_MARKUP.email,
+  });
   var AUTH_PROVIDER_IDS = Object.freeze({
     APPLE: "apple",
     GOOGLE: "google",
@@ -517,10 +631,10 @@
    * @typedef {{ code?: string, status?: number, hasPasswordPolicyMessage?: true }} MprUiErrorMetadata
    * @typedef {Error & MprUiErrorMetadata} MprUiError
    * @typedef {"apple"|"google"|"email"} AuthProviderId
-   * @typedef {"current-url"|"current-origin"|string} AppleReturnTargetPolicy
-   * @typedef {{ enabled: false } | { enabled: true, clientId: string, loginPath: string, noncePath: string }} GoogleAuthProviderConfig
-   * @typedef {{ enabled: false } | { enabled: true, startPath: string, returnTo: AppleReturnTargetPolicy, label: string }} AppleAuthProviderConfig
-   * @typedef {{ enabled: boolean }} PasswordAuthProviderConfig
+   * @typedef {{ enabled: true, startPath: string, returnTo: string }} RedirectAuthProviderConfig
+   * @typedef {{ enabled: false } | RedirectAuthProviderConfig | { enabled: true, clientId: string, loginPath: string, noncePath: string }} GoogleAuthProviderConfig
+   * @typedef {{ enabled: false } | (RedirectAuthProviderConfig & { label: string })} AppleAuthProviderConfig
+   * @typedef {{ enabled: boolean, navigateTo?: string }} PasswordAuthProviderConfig
    * @typedef {GoogleAuthProviderConfig|AppleAuthProviderConfig|PasswordAuthProviderConfig} AuthProviderConfig
    * @typedef {{ google: GoogleAuthProviderConfig, apple: AppleAuthProviderConfig, password: PasswordAuthProviderConfig }} AuthProviderMap
    * @typedef {{ loginPath: string, signupPath: string, verifyEmailPath: string, resetStartPath: string, resetCompletePath: string, invitationCompletePath?: string, invitationPreviewPath?: string, resetEnabled?: boolean }} PasswordAuthPathConfig
@@ -543,7 +657,7 @@
    *   account?: AccountAuthPathConfig,
    * }} AuthOptions
    * @typedef {{
-   *   provider: "apple",
+   *   provider: "apple"|"google",
    *   url: string,
    *   pendingRestore: true,
    * }} NormalizedProviderActionOptions
@@ -810,26 +924,29 @@
     return target.origin === AUTH_PATH_VALIDATION_ORIGIN ? target : null;
   }
 
-  function normalizeAppleReturnTargetPolicy(value, key, scope) {
+  function normalizeAuthNavigationTarget(value, key, scope) {
     var normalizedValue = requireAuthConfigString(value, key, scope, false);
     if (!/\p{Cc}/u.test(value[key])) {
       if (
-        normalizedValue === APPLE_RETURN_TARGET_POLICY.CURRENT_URL ||
-        normalizedValue === APPLE_RETURN_TARGET_POLICY.CURRENT_ORIGIN
+        key === "returnTo" &&
+        (normalizedValue === AUTH_RETURN_TARGET_POLICY.CURRENT_URL ||
+          normalizedValue === AUTH_RETURN_TARGET_POLICY.CURRENT_ORIGIN)
       ) {
         return normalizedValue;
       }
       var target = parseSameOriginAuthNavigationTarget(normalizedValue);
-      if (target && !APPLE_RETURN_QUERY_KEYS.some(function hasReservedKey(queryKey) {
-        return target.searchParams.has(queryKey);
-      })) {
+      if (target && !Array.from(target.searchParams.keys()).some(isReservedAuthQueryKey)) {
         return normalizedValue;
       }
     }
     throw createAuthConfigError(
       AUTH_CONFIG_ERROR_CODES.VALUE_INVALID,
-      scope + "." + key + " must be current-url, current-origin, or a same-origin path with an allowed query",
+      scope + "." + key + " requires a valid local navigation target",
     );
+  }
+
+  function isReservedAuthQueryKey(key) {
+    return AUTH_RETURN_QUERY_KEYS.includes(key.toLowerCase());
   }
 
   function requireDisabledProviderShape(providerConfig, scope) {
@@ -844,11 +961,23 @@
   function normalizeGoogleAuthProviderConfig(providersConfig) {
     var scope = "auth.providers.google";
     var providerConfig = requireAuthConfigObject(providersConfig.google, scope);
-    rejectUnknownAuthConfigKeys(providerConfig, AUTH_CONFIG_GOOGLE_KEYS, scope);
+    var redirect = Object.prototype.hasOwnProperty.call(providerConfig, "startPath");
+    rejectUnknownAuthConfigKeys(
+      providerConfig,
+      redirect ? AUTH_CONFIG_REDIRECT_KEYS : AUTH_CONFIG_GOOGLE_KEYS,
+      scope,
+    );
     var enabled = requireAuthConfigBoolean(providerConfig, "enabled", scope);
     if (!enabled) {
       requireDisabledProviderShape(providerConfig, scope);
       return Object.freeze({ enabled: false });
+    }
+    if (redirect) {
+      return Object.freeze({
+        enabled: true,
+        startPath: normalizeAuthNavigationPath(providerConfig, "startPath", scope),
+        returnTo: normalizeAuthNavigationTarget(providerConfig, "returnTo", scope),
+      });
     }
     return Object.freeze({
       enabled: true,
@@ -877,7 +1006,7 @@
     return Object.freeze({
       enabled: true,
       startPath: normalizeAuthNavigationPath(providerConfig, "startPath", scope),
-      returnTo: normalizeAppleReturnTargetPolicy(providerConfig, "returnTo", scope),
+      returnTo: normalizeAuthNavigationTarget(providerConfig, "returnTo", scope),
       label: label,
     });
   }
@@ -890,9 +1019,17 @@
       AUTH_CONFIG_PASSWORD_PROVIDER_KEYS,
       scope,
     );
-    return Object.freeze({
-      enabled: requireAuthConfigBoolean(providerConfig, "enabled", scope),
-    });
+    var enabled = requireAuthConfigBoolean(providerConfig, "enabled", scope);
+    if (!enabled) {
+      requireDisabledProviderShape(providerConfig, scope);
+    }
+    if (Object.prototype.hasOwnProperty.call(providerConfig, "navigateTo")) {
+      return Object.freeze({
+        enabled: true,
+        navigateTo: normalizeAuthNavigationTarget(providerConfig, "navigateTo", scope),
+      });
+    }
+    return Object.freeze({ enabled: enabled });
   }
 
   function normalizeAuthPathConfig(authConfig, key, allowedKeys, scope, optionalKeys) {
@@ -967,7 +1104,13 @@
       "auth.account",
       [],
     );
-    if (passwordProvider.enabled && !passwordConfig) {
+    if (passwordProvider.navigateTo && passwordConfig) {
+      throw createAuthConfigError(
+        AUTH_CONFIG_ERROR_CODES.VALUE_INVALID,
+        "Cannot combine auth.password with auth.providers.password.navigateTo",
+      );
+    }
+    if (passwordProvider.enabled && !passwordConfig && !passwordProvider.navigateTo) {
       throw createAuthConfigError(
         AUTH_CONFIG_ERROR_CODES.VALUE_REQUIRED,
         "auth.password is required when password authentication is enabled",
@@ -1233,10 +1376,13 @@
     }
   }
 
+  // A session response can arrive after sign-in navigation starts. The returning page still needs the hint.
+  var pendingRedirectHintKeys = new Set();
+
   function clearAuthRestoreHint(authOptions) {
     var storage = authRestoreStorage();
     var key = authRestoreHintKey(authOptions);
-    if (!storage || !key) {
+    if (!storage || !key || pendingRedirectHintKeys.has(key)) {
       return;
     }
     try {
@@ -1258,7 +1404,7 @@
     ) {
       throw createAuthConfigError(
         AUTH_CONFIG_ERROR_CODES.REDIRECT_NAVIGATION_UNAVAILABLE,
-        "Apple sign-in requires a browser location",
+        "Sign-in requires a browser location",
       );
     }
     return locationObject;
@@ -1270,18 +1416,18 @@
         ? locationObject.href
         : locationObject.origin + "/",
     );
-    APPLE_RETURN_QUERY_KEYS.forEach(function removeSensitiveReturnValue(key) {
+    Array.from(currentUrl.searchParams.keys()).filter(isReservedAuthQueryKey).forEach(function removeSensitiveReturnValue(key) {
       currentUrl.searchParams.delete(key);
     });
     currentUrl.hash = "";
     return currentUrl.toString();
   }
 
-  function resolveAppleReturnTarget(returnTargetPolicy, locationObject) {
-    if (returnTargetPolicy === APPLE_RETURN_TARGET_POLICY.CURRENT_ORIGIN) {
+  function resolveAuthReturnTarget(returnTargetPolicy, locationObject) {
+    if (returnTargetPolicy === AUTH_RETURN_TARGET_POLICY.CURRENT_ORIGIN) {
       return locationObject.origin;
     }
-    if (returnTargetPolicy === APPLE_RETURN_TARGET_POLICY.CURRENT_URL) {
+    if (returnTargetPolicy === AUTH_RETURN_TARGET_POLICY.CURRENT_URL) {
       return buildSafeCurrentReturnUrl(locationObject);
     }
     return new URL(returnTargetPolicy, locationObject.origin).toString();
@@ -1291,32 +1437,96 @@
    * Build a redirect-provider action from normalized authentication options.
    *
    * @param {AuthOptions} authOptions
+   * @param {"apple"|"google"} providerId
    * @returns {NormalizedProviderActionOptions}
    */
-  function buildAppleProviderAction(authOptions) {
-    var appleProvider = authOptions.providers.apple;
-    if (!appleProvider.enabled) {
+  function buildRedirectProviderAction(authOptions, providerId) {
+    var provider = authOptions.providers[providerId];
+    if (!provider || !provider.enabled || !("startPath" in provider)) {
       throw createAuthConfigError(
         AUTH_CONFIG_ERROR_CODES.PROVIDER_DISABLED,
-        "Apple authentication is disabled",
+        "Redirect authentication is not configured for " + providerId,
       );
     }
     var locationObject = requireLocationForRedirect();
     var authBaseUrl = authOptions.tauthUrl || locationObject.origin;
-    var startUrl = new URL(appleProvider.startPath, authBaseUrl);
+    var startUrl = new URL(provider.startPath, authBaseUrl);
     startUrl.searchParams.set(
       AUTH_REDIRECT_QUERY_KEYS.TENANT_ID,
       authOptions.tenantId,
     );
     startUrl.searchParams.set(
       AUTH_REDIRECT_QUERY_KEYS.RETURN_TO,
-      resolveAppleReturnTarget(appleProvider.returnTo, locationObject),
+      resolveAuthReturnTarget(provider.returnTo, locationObject),
     );
     return Object.freeze({
-      provider: "apple",
+      provider: providerId,
       url: startUrl.toString(),
       pendingRestore: true,
     });
+  }
+
+  var authPageRestoreHandlers = new Set();
+  var latestSignInNavigation = null;
+
+  function navigateForSignIn(url) {
+    var locationObject = requireLocationForRedirect();
+    if (typeof locationObject.assign !== "function") {
+      throw createAuthConfigError(
+        AUTH_CONFIG_ERROR_CODES.REDIRECT_NAVIGATION_UNAVAILABLE,
+        "Sign-in requires top-level navigation",
+      );
+    }
+    var navigationObject = global.navigation;
+    var signInNavigation = {};
+    function watchSignInNavigation(event) {
+      event.signal.addEventListener("abort", function handleSignInNavigationAbort() {
+        if (latestSignInNavigation === signInNavigation) {
+          Array.from(authPageRestoreHandlers).forEach(function restoreAuthPage(restore) {
+            restore();
+          });
+        }
+      });
+    }
+    latestSignInNavigation = signInNavigation;
+    navigationObject?.addEventListener("navigate", watchSignInNavigation);
+    try {
+      locationObject.assign(new URL(url, locationObject.origin).toString());
+    } finally {
+      navigationObject?.removeEventListener("navigate", watchSignInNavigation);
+    }
+  }
+
+  /**
+   * Run a handler when the user returns to a cached page or stops sign-in navigation.
+   *
+   * @param {() => void} restore
+   */
+  function watchAuthPageRestore(restore) {
+    var windowObject = global.window;
+    function handlePageShow(event) {
+      if (event.persisted) {
+        restore();
+      }
+    }
+    windowObject?.addEventListener?.("pageshow", handlePageShow);
+    authPageRestoreHandlers.add(restore);
+    return function stopWatchingAuthPageRestore() {
+      authPageRestoreHandlers.delete(restore);
+      windowObject?.removeEventListener?.("pageshow", handlePageShow);
+    };
+  }
+
+  /** @param {GoogleAuthProviderConfig} provider */
+  function usesGoogleIdentityServices(provider) {
+    return provider.enabled && "clientId" in provider;
+  }
+
+  function createGoogleIdentityServicesDisabledError() {
+    return createAuthConfigError(
+      AUTH_CONFIG_ERROR_CODES.PROVIDER_DISABLED,
+      "Google Identity Services is not configured",
+    );
   }
 
   /**
@@ -2081,6 +2291,7 @@
     "theme-config",
   ]);
   var LOGIN_BUTTON_ATTRIBUTE_NAMES = Object.freeze([
+    AUTH_PROVIDER_CHOOSER_VARIANT_ATTRIBUTE,
     AUTH_FORM_LOCALE_ATTRIBUTE,
     AUTH_CONFIG_ATTRIBUTE,
     AUTH_COMPONENT_TARGET_ATTRIBUTE,
@@ -2892,7 +3103,7 @@
         "aria-label",
         getAuthProviderLabel(providerId, labelOverride),
       );
-      if (providerId === AUTH_PROVIDER_IDS.EMAIL) {
+      if (providerId === AUTH_PROVIDER_IDS.EMAIL && emailPanelId) {
         buttonElement.setAttribute("aria-expanded", emailExpanded ? "true" : "false");
         buttonElement.setAttribute("aria-controls", emailPanelId);
       }
@@ -2928,7 +3139,9 @@
       return authOptions.providers.apple.label;
     }
     if (providerId === AUTH_PROVIDER_IDS.EMAIL) {
-      return formLabels.emailProvider;
+      return authOptions.providers.password.navigateTo || displayOptions.iconRow
+        ? formLabels.loginTitle
+        : formLabels.emailProvider;
     }
     var configuredGoogleLabel =
       displayOptions && typeof displayOptions.googleLabel === "string"
@@ -3230,6 +3443,7 @@
     var providerButtons = [];
     var cleanupHandlers = [];
     var currentAttempt = 0;
+    var navigatingProvider = null;
     var passwordPanelElement = null;
     var passwordAuthElement = null;
     var passwordModeButtons = [];
@@ -3239,6 +3453,9 @@
     var passwordAuthId = passwordPanelId + "-form";
     setAuthProviderElementClass(rootElement, "mpr-auth-actions");
     setAuthProviderElementClass(actionsElement, "mpr-auth-actions__controls");
+    if (displayOptions.iconRow) {
+      rootElement.setAttribute("data-mpr-auth-provider-variant", AUTH_PROVIDER_CHOOSER_VARIANTS.ICON_ROW);
+    }
     setAuthProviderElementClass(statusElement, "mpr-auth-actions__status");
     rootElement.setAttribute("data-mpr-auth-actions", "root");
     actionsElement.setAttribute("data-mpr-auth-actions", "controls");
@@ -3387,6 +3604,14 @@
     }
 
     var providerIds = enabledAuthProviderIds(authOptions);
+    var emailTarget = authOptions.providers.password.navigateTo;
+    cleanupHandlers.push(watchAuthPageRestore(function restoreNavigationButtons() {
+      if (navigatingProvider) {
+        currentAttempt += 1;
+        setActionStatus("ready", navigatingProvider);
+        navigatingProvider = null;
+      }
+    }));
     setActionStatus("ready", providerIds[0]);
     providerIds.forEach(function mountProviderAction(providerId) {
       var providerLabel = authProviderActionLabel(
@@ -3395,11 +3620,11 @@
         displayOptions,
         formLabels,
       );
-      function handleProviderAction(event) {
+      async function handleProviderAction(event) {
         if (event && typeof event.preventDefault === "function") {
           event.preventDefault();
         }
-        if (providerId === AUTH_PROVIDER_IDS.EMAIL) {
+        if (providerId === AUTH_PROVIDER_IDS.EMAIL && !emailTarget) {
           if (passwordPanelElement && passwordPanelElement.parentNode) {
             clearPasswordPanel();
             actionButton.setAttribute("aria-expanded", "false");
@@ -3416,35 +3641,42 @@
         }
         currentAttempt += 1;
         var attempt = currentAttempt;
+        navigatingProvider = providerId;
         setActionStatus(AUTH_CONTROLLER_STATUS.AUTHENTICATING, providerId);
         if (displayOptions && typeof displayOptions.handleStart === "function") {
           displayOptions.handleStart(providerId);
         }
-        Promise.resolve(authController.startAppleSignIn()).then(
-          function handleProviderActionReady() {
-            if (attempt !== currentAttempt || providerId === AUTH_PROVIDER_IDS.APPLE) {
-              return;
-            }
-            setActionStatus("ready", providerId);
-          },
-          function handleProviderActionFailure(error) {
-            if (attempt !== currentAttempt) {
-              return;
-            }
-            setActionStatus("error", providerId);
-            if (displayOptions && typeof displayOptions.handleError === "function") {
-              displayOptions.handleError(providerId, error);
-            }
-          },
-        );
+        try {
+          if (providerId === AUTH_PROVIDER_IDS.EMAIL) {
+            navigateForSignIn(emailTarget);
+          } else {
+            await authController.startRedirectProvider(providerId);
+          }
+        } catch (error) {
+          if (attempt !== currentAttempt) {
+            return;
+          }
+          navigatingProvider = null;
+          setActionStatus("error", providerId);
+          if (displayOptions && typeof displayOptions.handleError === "function") {
+            displayOptions.handleError(providerId, error);
+          }
+        }
       }
-      if (providerId === AUTH_PROVIDER_IDS.GOOGLE) {
+      if (
+        providerId === AUTH_PROVIDER_IDS.GOOGLE &&
+        usesGoogleIdentityServices(authOptions.providers.google)
+      ) {
         var googleProviderAction = mountGoogleProviderAction(
           hostElement,
           actionsElement,
           authController,
           displayOptions,
-          setActionStatus,
+          function updateGoogleActionStatus(status, googleProviderId) {
+            if (!navigatingProvider) {
+              setActionStatus(status, googleProviderId);
+            }
+          },
         );
         providerButtons.push(googleProviderAction.target);
         cleanupHandlers.push(googleProviderAction.cleanup);
@@ -3453,17 +3685,15 @@
       var actionButton = createAuthProviderActionButton(
         hostElement,
         providerId,
-        "",
+        emailTarget ? "" : passwordPanelId,
         false,
         handleProviderAction,
         providerLabel,
-        providerId === AUTH_PROVIDER_IDS.APPLE ? APPLE_AUTH_ACTION_MARKUP : undefined,
+        providerId === AUTH_PROVIDER_IDS.APPLE && !displayOptions.iconRow
+          ? APPLE_AUTH_ACTION_MARKUP
+          : AUTH_PROVIDER_ICON_ROW_MARKUP[providerId],
       );
-      if (providerId === AUTH_PROVIDER_IDS.EMAIL) {
-        actionButton.setAttribute("aria-controls", passwordPanelId);
-      }
       actionButton.setAttribute("data-mpr-auth-action", providerId);
-      actionButton.setAttribute("data-mpr-auth-provider", providerId);
       providerButtons.push(actionButton);
       cleanupHandlers.push(function cleanupProviderAction() {
         actionButton.removeEventListener("click", handleProviderAction);
@@ -5474,8 +5704,7 @@
     var lastAuthenticatedSignature = null;
     /** @type {{ controller: AbortController, promise: Promise<string> } | null} */
     var nonceRequest = null;
-    var appleSignInAttemptPromise = null;
-    var appleSignInHintOptions = null;
+    var redirectAttempt = null;
     var authSignalVersion = 0;
     var lifecycleVersion = 0;
     var isDestroyed = false;
@@ -5489,6 +5718,7 @@
 
     function invalidateAuthLifecycle() {
       lifecycleVersion += 1;
+      cancelPendingRedirect();
       recentGoogleLinks.delete(state);
       if (nonceRequest) {
         var controller = nonceRequest.controller;
@@ -5615,14 +5845,6 @@
     /** @param {AbortSignal} signal */
     function requestNonceTokenWithFetch(signal) {
       var googleProvider = options.providers.google;
-      if (!googleProvider.enabled) {
-        return Promise.reject(
-          createAuthConfigError(
-            AUTH_CONFIG_ERROR_CODES.PROVIDER_DISABLED,
-            "Google authentication is disabled",
-          ),
-        );
-      }
       return global
         .fetch(joinUrl(options.tauthUrl, googleProvider.noncePath), {
           method: "POST",
@@ -5690,6 +5912,9 @@
     }
 
     function requestNonceToken() {
+      if (!usesGoogleIdentityServices(options.providers.google)) {
+        return Promise.reject(createGoogleIdentityServicesDisabledError());
+      }
       if (isDestroyed) {
         return Promise.reject(new Error(STALE_GOOGLE_IDENTITY_ERROR));
       }
@@ -5730,7 +5955,7 @@
 
     function configureGoogleIdentityClient(nonceToken, credentialHandler) {
       var googleProvider = options.providers.google;
-      var clientIdValue = googleProvider.enabled
+      var clientIdValue = usesGoogleIdentityServices(googleProvider)
         ? normalizeGoogleSiteId(googleProvider.clientId)
         : null;
       var currentLifecycleVersion = lifecycleVersion;
@@ -5785,46 +6010,52 @@
         });
     }
 
-    function prepareAppleSignIn() {
-      return buildAppleProviderAction(options);
+    /** @param {"apple"|"google"} providerId */
+    function prepareRedirectProvider(providerId) {
+      return buildRedirectProviderAction(options, providerId);
     }
 
-    function startAppleSignIn() {
-      if (appleSignInAttemptPromise) {
-        return appleSignInAttemptPromise;
+    /**
+     * @param {"apple"|"google"} providerId
+     * @returns {Promise<NormalizedProviderActionOptions>}
+     */
+    function startRedirectProvider(providerId) {
+      if (redirectAttempt && !redirectAttempt.hasNavigated) {
+        return redirectAttempt.promise;
       }
-      var currentLifecycleVersion = lifecycleVersion;
-      var providerAction = prepareAppleSignIn();
-      appleSignInHintOptions = options;
+      var providerAction = prepareRedirectProvider(providerId);
+      cancelPendingRedirect();
+      var attempt = {
+        hasNavigated: false,
+        hintKey: authRestoreHintKey(options),
+        preserveHint: hasAuthRestoreHint(options),
+        stopWatching: watchAuthPageRestore(function restoreRedirectStatus() {
+          cancelPendingRedirect();
+          if (state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATING) {
+            updateAuthStatus(state.profile
+              ? AUTH_CONTROLLER_STATUS.AUTHENTICATED
+              : AUTH_CONTROLLER_STATUS.UNAUTHENTICATED);
+          }
+        }),
+      };
+      authSignalVersion += 1;
       rememberAuthRestoreHint(options);
-      updateAuthStatus(AUTH_CONTROLLER_STATUS.AUTHENTICATING, {
-        source: "redirect-provider",
-        provider: AUTH_PROVIDER_IDS.APPLE,
-      });
-      appleSignInAttemptPromise = Promise.resolve().then(function navigateToApple() {
-        if (isDestroyed || !isCurrentLifecycleVersion(currentLifecycleVersion)) {
+      pendingRedirectHintKeys.add(attempt.hintKey);
+      attempt.promise = Promise.resolve().then(function navigateToProvider() {
+        if (isDestroyed || redirectAttempt !== attempt) {
           throw createAuthConfigError(
             AUTH_CONFIG_ERROR_CODES.REDIRECT_LIFECYCLE_CHANGED,
-            "Apple sign-in belongs to an obsolete auth controller lifecycle",
+            "Sign-in belongs to an obsolete auth controller lifecycle",
           );
         }
-        if (!global.location || typeof global.location.assign !== "function") {
-          throw createAuthConfigError(
-            AUTH_CONFIG_ERROR_CODES.REDIRECT_NAVIGATION_UNAVAILABLE,
-            "Apple sign-in requires top-level navigation",
-          );
-        }
-        global.location.assign(providerAction.url);
+        navigateForSignIn(providerAction.url);
+        // A successful return may already have established a session in another document.
+        attempt.preserveHint = true;
+        attempt.hasNavigated = true;
         return providerAction;
-      }).catch(function handleAppleSignInFailure(error) {
-        if (appleSignInHintOptions) {
-          clearAuthRestoreHint(appleSignInHintOptions);
-        }
-        if (
-          !isDestroyed &&
-          isCurrentLifecycleVersion(currentLifecycleVersion) &&
-          (!error || error.code !== AUTH_CONFIG_ERROR_CODES.REDIRECT_LIFECYCLE_CHANGED)
-        ) {
+      }).catch(function handleRedirectFailure(error) {
+        if (redirectAttempt === attempt) {
+          cancelPendingRedirect();
           emitError(
             error && error.code
               ? error.code
@@ -5834,11 +6065,25 @@
           markUnauthenticated();
         }
         throw error;
-      }).finally(function clearAppleSignInAttempt() {
-        appleSignInHintOptions = null;
-        appleSignInAttemptPromise = null;
       });
-      return appleSignInAttemptPromise;
+      redirectAttempt = attempt;
+      updateAuthStatus(AUTH_CONTROLLER_STATUS.AUTHENTICATING, {
+        source: "redirect-provider",
+        provider: providerId,
+      });
+      return attempt.promise;
+    }
+
+    function cancelPendingRedirect() {
+      if (!redirectAttempt) {
+        return;
+      }
+      redirectAttempt.stopWatching();
+      pendingRedirectHintKeys.delete(redirectAttempt.hintKey);
+      if (!redirectAttempt.preserveHint) {
+        clearAuthRestoreHint(options);
+      }
+      redirectAttempt = null;
     }
 
     function updateDatasetFromProfile(profile) {
@@ -5946,7 +6191,7 @@
     }
 
     function handleUnauthenticatedCallback() {
-      if (isDestroyed) {
+      if (isDestroyed || (redirectAttempt && !state.profile)) {
         return;
       }
       authSignalVersion += 1;
@@ -5961,6 +6206,7 @@
       var currentLifecycleVersion = lifecycleVersion;
       if (
         !hasCompletedInitialBootstrap &&
+        !redirectAttempt &&
         state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED
       ) {
         updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING);
@@ -6014,6 +6260,9 @@
             markAuthenticated(profile);
             return;
           }
+          if (redirectAttempt) {
+            return;
+          }
           markUnauthenticated({ emit: false });
         })
         .catch(function handleSessionVerificationFailure(error) {
@@ -6021,6 +6270,9 @@
             return;
           }
           if (!isRetryableAuthSessionError(error)) {
+            if (redirectAttempt) {
+              return;
+            }
             clearAuthRestoreHint(options);
             markUnauthenticated({ emit: false });
             emitError("mpr-ui.auth.bootstrap_failed", {
@@ -6032,9 +6284,11 @@
             });
             return;
           }
-          updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING, {
-            source: "session-verification",
-          });
+          if (!redirectAttempt) {
+            updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING, {
+              source: "session-verification",
+            });
+          }
           return waitForAuthSessionRetry(attempt).then(function retryBootstrap() {
             return runBootstrapAttempt(attempt + 1);
           });
@@ -6050,14 +6304,6 @@
 
     function exchangeCredentialWithFetch(credential, nonceToken) {
       var googleProvider = options.providers.google;
-      if (!googleProvider.enabled) {
-        return Promise.reject(
-          createAuthConfigError(
-            AUTH_CONFIG_ERROR_CODES.PROVIDER_DISABLED,
-            "Google authentication is disabled",
-          ),
-        );
-      }
       var payload = JSON.stringify({
         google_id_token: credential,
         nonce_token: nonceToken,
@@ -6087,6 +6333,9 @@
     }
 
     function exchangeCredential(credential, nonceToken) {
+      if (!usesGoogleIdentityServices(options.providers.google)) {
+        return Promise.reject(createGoogleIdentityServicesDisabledError());
+      }
       if (!nonceToken) {
         return Promise.reject(new Error("mpr-ui.auth.missing_nonce"));
       }
@@ -6592,7 +6841,7 @@
     }
 
     function startGoogleLink(credentialResponse, nonceToken, retainGoogleLink) {
-      if (!options.providers.google.enabled || !options.account) {
+      if (!usesGoogleIdentityServices(options.providers.google) || !options.account) {
         return Promise.reject(
           createAuthConfigError(
             AUTH_CONFIG_ERROR_CODES.PROVIDER_DISABLED,
@@ -6812,14 +7061,9 @@
       }
       invalidateAuthLifecycle();
       detachSessionSyncListeners();
-      if (appleSignInHintOptions) {
-        clearAuthRestoreHint(appleSignInHintOptions);
-        appleSignInHintOptions = null;
-      }
       options = nextOptions;
       state.options = options;
       pendingProfile = null;
-      appleSignInAttemptPromise = null;
       hasCompletedInitialBootstrap = false;
       markUnauthenticated({ emit: false });
       bootstrapSession();
@@ -6829,12 +7073,7 @@
     function destroy() {
       isDestroyed = true;
       invalidateAuthLifecycle();
-      if (appleSignInHintOptions) {
-        clearAuthRestoreHint(appleSignInHintOptions);
-        appleSignInHintOptions = null;
-      }
       pendingProfile = null;
-      appleSignInAttemptPromise = null;
       detachSessionSyncListeners();
       setAttributeOrRemove(rootElement, "data-mpr-auth-status", null);
     }
@@ -6917,8 +7156,10 @@
       state: state,
       prepareGoogleNonce: prepareGoogleNonce,
       refreshGoogleNonce: prepareGoogleNonce,
-      prepareAppleSignIn: prepareAppleSignIn,
-      startAppleSignIn: startAppleSignIn,
+      prepareRedirectProvider: prepareRedirectProvider,
+      startRedirectProvider: startRedirectProvider,
+      prepareAppleSignIn: prepareRedirectProvider.bind(null, AUTH_PROVIDER_IDS.APPLE),
+      startAppleSignIn: startRedirectProvider.bind(null, AUTH_PROVIDER_IDS.APPLE),
       handleCredential: handleCredential,
       performPasswordAction: performPasswordAction,
       previewPasswordInvitation: previewPasswordInvitation,
@@ -7057,27 +7298,27 @@
   function prepareRedirectProviderForTesting(authTarget, providerId) {
     var resolvedTarget = resolveHost(authTarget);
     var authController = resolveTestingAuthController(resolvedTarget);
-    if (providerId !== AUTH_PROVIDER_IDS.APPLE) {
+    if (providerId !== AUTH_PROVIDER_IDS.APPLE && providerId !== AUTH_PROVIDER_IDS.GOOGLE) {
       throw createTestingError(
         "mpr-ui.testing.redirect_provider_unsupported",
-        "MPRUI.testing redirect helpers support Apple sign-in",
+        "MPRUI.testing redirect helpers support Apple and Google sign-in",
       );
     }
-    return authController.prepareAppleSignIn();
+    return authController.prepareRedirectProvider(providerId);
   }
 
   function navigateRedirectProviderForTesting(authTarget, providerId) {
     var resolvedTarget = resolveHost(authTarget);
     var authController = resolveTestingAuthController(resolvedTarget);
-    if (providerId !== AUTH_PROVIDER_IDS.APPLE) {
+    if (providerId !== AUTH_PROVIDER_IDS.APPLE && providerId !== AUTH_PROVIDER_IDS.GOOGLE) {
       return Promise.reject(
         createTestingError(
           "mpr-ui.testing.redirect_provider_unsupported",
-          "MPRUI.testing redirect helpers support Apple sign-in",
+          "MPRUI.testing redirect helpers support Apple and Google sign-in",
         ),
       );
     }
-    return authController.startAppleSignIn();
+    return authController.startRedirectProvider(providerId);
   }
 
   function authenticateForTesting(authTarget, profile) {
@@ -7608,6 +7849,8 @@
     documentObject.head.appendChild(styleElement);
   }
 
+  var AUTH_PROVIDER_ICON_ROW_SELECTOR =
+    ":is(mpr-auth-provider-chooser[variant='icon-row'], .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'], .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row'])";
   var AUTH_PROVIDER_CHOOSER_STYLE_MARKUP =
     "mpr-auth-provider-chooser{display:block;inline-size:100%;max-inline-size:20rem;color:var(--mpr-color-text-primary,#e3e5ec);--mpr-auth-provider-radius:var(--mpr-radius-control,6px);--mpr-auth-provider-scale:1}" +
     "mpr-header mpr-auth-provider-chooser{--mpr-auth-provider-scale:var(--mpr-header-scale,1)}" +
@@ -7642,42 +7885,23 @@
     AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
     "__action--apple:hover{background:#111827}" +
     "mpr-auth-provider-chooser[variant='icon-row'],mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row']{inline-size:max-content;max-inline-size:100%;--mpr-auth-provider-radius:6px}" +
-    "mpr-auth-provider-chooser[variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__actions,mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__actions,." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__actions{display:inline-grid;grid-auto-flow:column;grid-auto-columns:calc(2.25rem * var(--mpr-auth-provider-scale,1));grid-template-columns:none;gap:calc(0.3rem * var(--mpr-auth-provider-scale,1));inline-size:max-content;max-inline-size:100%}" +
-    "mpr-auth-provider-chooser[variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__action,mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__action,." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__action{position:relative;grid-template-columns:1fr;place-items:center;justify-items:center;inline-size:calc(2.25rem * var(--mpr-auth-provider-scale,1));block-size:calc(2.25rem * var(--mpr-auth-provider-scale,1));min-inline-size:calc(2.25rem * var(--mpr-auth-provider-scale,1));min-block-size:calc(2.25rem * var(--mpr-auth-provider-scale,1));padding:0;aspect-ratio:1/1;overflow:hidden}" +
-    "mpr-auth-provider-chooser[variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__mark,mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__mark,." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__mark{grid-column:1;inline-size:calc(1.1rem * var(--mpr-auth-provider-scale,1));block-size:calc(1.1rem * var(--mpr-auth-provider-scale,1))}" +
-    "mpr-auth-provider-chooser[variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__label,mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__label,." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "[data-mpr-auth-provider-variant='icon-row'] ." +
-    AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
-    "__label{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}" +
+    ".mpr-auth-provider-chooser__mark--google img{display:block;inline-size:200%;block-size:200%;max-inline-size:none;flex:none;clip-path:inset(12%)}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " :is(.mpr-auth-provider-chooser__actions,.mpr-auth-actions__controls){display:inline-grid;grid-auto-flow:column;grid-auto-columns:var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1)));grid-template-columns:none;gap:max(5px,calc(var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1))) / 10));inline-size:max-content;max-inline-size:100%}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__action{position:relative;grid-template-columns:1fr;place-items:center;inline-size:var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1)));block-size:var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1)));min-inline-size:0;min-block-size:0;padding:0;border:1px solid #747775;border-radius:0 0 6px 0;background:#fff;color:#1f1f1f;overflow:hidden}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__action:hover{border-color:#1f1f1f;box-shadow:0 1px 3px rgb(0 0 0 / 18%)}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__action:focus-visible{outline:2px solid #1a73e8;outline-offset:1px}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__mark{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;inline-size:100%;block-size:100%}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__mark img{display:block;inline-size:100%;block-size:100%}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__mark svg{inline-size:60%;block-size:60%}" +
+    AUTH_PROVIDER_ICON_ROW_SELECTOR +
+    " .mpr-auth-provider-chooser__label{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}" +
     "." +
     AUTH_PROVIDER_CHOOSER_ROOT_CLASS +
     "__email-panel{display:flex;flex-direction:column;gap:calc(0.45rem * var(--mpr-auth-provider-scale,1));padding:calc(0.55rem * var(--mpr-auth-provider-scale,1));border-radius:var(--mpr-auth-provider-radius);border:1px solid var(--mpr-color-border,#2c2f36);background:var(--mpr-color-surface-elevated,#1f2126);box-sizing:border-box}" +
@@ -17738,6 +17962,9 @@
               );
             }
             authContext = requireAuthComponentOptions(this, "account");
+            if (action === "google-link" && !usesGoogleIdentityServices(authContext.options.providers.google)) {
+              throw createGoogleIdentityServicesDisabledError();
+            }
           } catch (error) {
             renderAuthComponentError(this, "data-mpr-account-panel-error", error);
             return;
@@ -18022,6 +18249,16 @@
           this.__releaseAuthController();
           this.__providerActionsHost = null;
         }
+        __watchSharedAuthOptions(sharedController) {
+          if (this.__authOptionsEventTarget) {
+            return;
+          }
+          this.__authOptionsEventTarget = sharedController.host;
+          this.__authOptionsEventTarget.addEventListener(
+            AUTH_OPTIONS_CHANGE_EVENT,
+            this.__authOptionsEventHandler,
+          );
+        }
         __releaseAuthController() {
           if (this.__authOptionsEventTarget) {
             this.__authOptionsEventTarget.removeEventListener(
@@ -18064,6 +18301,7 @@
           this.__providerActionsHost = container;
           var authOptions;
           var formLocale;
+          var iconRow;
           var sharedController = null;
           try {
             formLocale = resolveAuthFormLocale(this);
@@ -18085,13 +18323,26 @@
             } else {
               authOptions = buildLoginAuthOptionsFromAttributes(this);
             }
+            iconRow = normalizeAuthProviderChooserVariant(
+              this.getAttribute(AUTH_PROVIDER_CHOOSER_VARIANT_ATTRIBUTE),
+            ) === AUTH_PROVIDER_CHOOSER_VARIANTS.ICON_ROW;
+            if (iconRow && usesGoogleIdentityServices(authOptions.providers.google)) {
+              throw createAuthConfigError(
+                AUTH_CONFIG_ERROR_CODES.VALUE_INVALID,
+                "Google sign-in in an icon row requires a redirect configuration",
+              );
+            }
           } catch (error) {
             if (this.__providerActionsCleanup) {
               this.__providerActionsCleanup();
               this.__providerActionsCleanup = null;
             }
             this.__releaseAuthController();
+            if (sharedController && authOptions) {
+              this.__watchSharedAuthOptions(sharedController);
+            }
             clearNodeContents(container);
+            this.removeAttribute("data-mpr-auth-providers");
             this.setAttribute(
               "data-mpr-auth-error",
               error && error.code
@@ -18116,13 +18367,7 @@
               this.__releaseAuthController();
               this.__authController = sharedController;
             }
-            if (!this.__authOptionsEventTarget) {
-              this.__authOptionsEventTarget = sharedController.host;
-              this.__authOptionsEventTarget.addEventListener(
-                AUTH_OPTIONS_CHANGE_EVENT,
-                this.__authOptionsEventHandler,
-              );
-            }
+            this.__watchSharedAuthOptions(sharedController);
           } else if (!this.__ownsAuthController) {
             this.__releaseAuthController();
           }
@@ -18144,11 +18389,17 @@
           }
           var loginElement = this;
           var buttonOptions = buildLoginButtonDisplayOptions(loginElement);
+          var hidesButtonText =
+            iconRow ||
+            buttonOptions.shape === LOGIN_BUTTON_SHAPE.SQUARE ||
+            buttonOptions.shape === LOGIN_BUTTON_SHAPE.CIRCLE;
           var buttonLabel = normalizeGoogleSignInButtonLabel(
-            buttonOptions.text,
+            hidesButtonText && buttonOptions.text === GOOGLE_SIGNIN_TEXT_OPTION.SIGN_IN
+              ? GOOGLE_SIGNIN_TEXT_OPTION.SIGN_IN_WITH
+              : buttonOptions.text,
             AUTH_ACTION_LABELS.google,
           );
-          applyLoginButtonPresentation(container, buttonOptions);
+          applyLoginButtonPresentation(container, iconRow ? {} : buttonOptions);
           var providerActions = mountAuthProviderActions(
             loginElement,
             container,
@@ -18156,8 +18407,12 @@
             this.__authController,
             formLocale,
             {
+              iconRow: iconRow,
               googleLabel: buttonLabel,
               googleButtonOptions: buttonOptions,
+              handleStart: function handleLoginProviderStart() {
+                loginElement.removeAttribute("data-mpr-auth-error");
+              },
               handleError: function handleLoginProviderError(providerId, error) {
                 loginElement.setAttribute(
                   "data-mpr-auth-error",
@@ -18313,6 +18568,10 @@
                 chooserElement.__emailPanelId,
                 chooserElement.__emailExpanded,
                 handleProviderClick,
+                undefined,
+                options.variant === AUTH_PROVIDER_CHOOSER_VARIANTS.ICON_ROW
+                  ? AUTH_PROVIDER_ICON_ROW_MARKUP[providerId]
+                  : undefined,
               );
               chooserElement.__authProviderCleanupHandlers.push(
                 function cleanupProviderAction() {

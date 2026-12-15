@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { test } = require('node:test');
@@ -311,6 +312,65 @@ test('loadYamlConfig accepts Google-only, Apple-only, and combined provider maps
   }
 });
 
+test('F016: YAML and direct auth configuration agree on redirect and email navigation', async () => {
+  resetEnvironment();
+  require('../mpr-ui.js');
+  const { createAuthOptions } = global.MPRUI;
+  const google = { enabled: true, startPath: '/auth/google/start', returnTo: '/app/?plan=pro' };
+  const email = { enabled: true, navigateTo: '/app/?auth=password&plan=pro' };
+  const password = {
+    loginPath: '/auth/password/login', signupPath: '/auth/password/signup',
+    verifyEmailPath: '/auth/password/verify-email', resetStartPath: '/auth/password/reset/start',
+    resetCompletePath: '/auth/password/reset/complete',
+  };
+  const cases = [
+    { google, email },
+    { google: { ...google, returnTo: 'current-origin' }, email },
+    { google: { ...google, returnTo: 'current-url' }, email: { enabled: true }, password },
+    { google: { ...google, clientId: 'mixed' }, error: /auth\.providers\.google\.clientId/ },
+    { google: { ...google, noncePath: '/auth/nonce' }, error: /auth\.providers\.google\.noncePath/ },
+    { google: { enabled: true, startPath: google.startPath }, error: /auth\.providers\.google\.returnTo/ },
+    { google: { enabled: true, returnTo: google.returnTo }, error: /auth\.providers\.google/ },
+    { google: { ...google, enabled: false }, error: /auth\.providers\.google/ },
+    { google: { ...google, startPath: '/start?code=bad' }, error: /auth\.providers\.google\.startPath/ },
+    { google: { ...google, returnTo: '/app/?%73tate=bad' }, error: /auth\.providers\.google\.returnTo/ },
+    ...['credential', 'code_verifier', 'STATE', 'NONCE', 'code_challenge', 'client_id', '%54oken',
+      'signat%75re', 'Signed_Request', 'ERROR_URI', 'scope', 'iss', 'authuser', 'prompt',
+      'code_challenge_method', 'redirect_uri', 'nonce_token', 'google_id_token', 'password', 'authorization',
+    ].flatMap((key) => [
+      { google: { ...google, returnTo: '/app/?billing_plan=pro&' + key + '=fixture' },
+        error: /auth\.providers\.google\.returnTo/ },
+      { email: { ...email, navigateTo: '/app/?auth=password&' + key + '=fixture' },
+        error: /auth\.providers\.password\.navigateTo/ },
+    ]),
+    { email: { ...email, enabled: false }, error: /auth\.providers\.password/ },
+    { email, password, error: /auth\.password/ },
+    ...['current-url', 'current-origin', '', '/app/?return_to=bad', '/app/?%63ode=bad',
+      '/app/#fragment', '/app/\n', 'https://external.test', '//external.test', '/\\external.test',
+    ].map((navigateTo) => ({ email: { enabled: true, navigateTo }, error: /auth\.providers\.password\.navigateTo/ })),
+  ];
+  for (const testCase of cases) {
+    resetEnvironment();
+    const config = createBaseConfig();
+    const auth = config.environments[0].auth;
+    if (testCase.google) auth.providers.google = testCase.google;
+    if (testCase.email) auth.providers.password = testCase.email;
+    if (testCase.password) auth.password = testCase.password;
+    setupYamlEnvironment(config);
+    const loading = loadNamespace().loadYamlConfig();
+    if (testCase.error) {
+      await assert.rejects(loading, testCase.error);
+      assert.throws(() => createAuthOptions(auth), testCase.error);
+    } else {
+      const loaded = (await loading).auth;
+      assert.deepEqual(loaded, auth);
+      assert.deepEqual(createAuthOptions(loaded), auth);
+      assert.ok(Object.isFrozen(loaded.providers.google));
+      assert.ok(Object.isFrozen(loaded.providers.password));
+    }
+  }
+});
+
 test('loadYamlConfig accepts ordinary queries only on literal Apple return paths', async () => {
   const billingTarget = '/app/?billing_plan=pro&label=Apple%2bSign%20In+Plan';
   for (const testCase of [
@@ -320,6 +380,7 @@ test('loadYamlConfig accepts ordinary queries only on literal Apple return paths
     { returnTo: '/app/?billing_plan=pro#receipt', invalidField: 'auth.providers.apple.returnTo' },
     { returnTo: '/app/?billing_plan=pro\n', invalidField: 'auth.providers.apple.returnTo' },
     { returnTo: '/app/?%63ode=fixture', invalidField: 'auth.providers.apple.returnTo' },
+    { returnTo: '/app/?plan=pro&%43reDential=fixture', invalidField: 'auth.providers.apple.returnTo' },
     { returnTo: '/app/?view=plans&id_token=fixture', invalidField: 'auth.providers.apple.returnTo' },
     { returnTo: billingTarget, startPath: '/\t/external.invalid/start', invalidField: 'auth.providers.apple.startPath' },
     { returnTo: billingTarget, startPath: '/auth/apple/start?mode=demo', invalidField: 'auth.providers.apple.startPath' },

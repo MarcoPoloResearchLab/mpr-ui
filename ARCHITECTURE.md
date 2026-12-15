@@ -61,12 +61,11 @@ The complete attribute, slot, method, and event matrix is in [`docs/custom-eleme
 | `createCustomElementRegistry(target?)` | Register custom-element definitions once for the target registry. |
 | `MprElement` | Shared custom-element lifecycle base. |
 
-The controller from `createAuthHeader()` exposes `startAppleSignIn()` for the
-Apple redirect flow. It does not expose a programmatic Google start method.
-Google starts only from an official rendered button. The button lifecycle uses
-the controller nonce and credential methods.
+The controller from `createAuthHeader()` exposes `startRedirectProvider(providerId)` for an explicit Google or Apple redirect.
+`startAppleSignIn()` starts the Apple action on the same controller.
+For Google Identity Services (GIS), the rendered Google button owns the popup and uses the controller nonce and credential methods.
 
-`MPRUI.testing` exposes test-only auth state, Apple redirect-action, and Google Identity driver helpers. Production application behavior must use the ordinary public lifecycle.
+`MPRUI.testing` exposes test-only auth state, redirect actions, and Google Identity driver helpers. Production application behavior must use the ordinary public lifecycle.
 
 ## Authentication ownership
 
@@ -76,21 +75,27 @@ the controller nonce and credential methods.
 
 - `tauthUrl`, `tenantId`, `logoutPath`, and `sessionPath`.
 - Explicit `providers.google`, `providers.apple`, and `providers.password` entries.
-- The complete password route set when password auth is enabled.
+- The complete password route set for inline forms or `providers.password.navigateTo` for email navigation.
 - The complete account route set when account panels are used.
 
 The loader applies the validated contract to `<mpr-header>` or `<mpr-login-button>` and to the related password, account, user, and diagnostics elements. One owning surface creates one auth controller. A tenant is immutable after controller initialization.
 
 ### Provider flows
 
-Google sign-in and Google account linking use the official Google Identity
-Services button with popup mode. The controller requests a TAuth nonce before
+Google popup sign-in and Google account linking use the official GIS button.
+The controller requests a TAuth nonce before
 it renders each button. The controller refreshes the nonce every four minutes
 while the control remains connected. Google returns the ID token to the
 JavaScript callback. The controller sends the token and nonce to TAuth. These
 flows do not use One Tap or an OAuth redirect callback.
 
-Apple sign-in is a redirect-provider flow. The controller validates the configured `startPath` and `returnTo`, attaches the tenant, records a restore hint, emits the authenticating lifecycle, and navigates the top-level page. TAuth and deployment configuration own Apple credentials, callback processing, session cookies, registered origins, and server-to-server notifications. The returning page restores the session through `sessionPath`.
+Google redirects and Apple sign-in share one controller action. The controller validates `startPath` and `returnTo`, attaches the tenant, records a restore hint, emits `authenticating`, and navigates the top-level page. If navigation fails to start, the controller removes only the hint that this attempt created. TAuth owns provider secrets, callback processing, and session cookies. The returning page restores the session through `sessionPath`.
+
+When the browser restores the sign-in page from the back-forward cache, a persisted `pageshow` event releases the pending redirect and re-enables the provider buttons. This event leaves the session hint unchanged after navigation starts.
+
+Each enabled Google entry selects one flow. `clientId`, `loginPath`, and `noncePath` select GIS. `startPath` and `returnTo` select a redirect. The YAML loader and `createAuthOptions()` reject incomplete or combined settings. A [compact sign-in row](docs/integration-guide.md#compact-sign-in) uses the redirect flow for Google.
+
+The email action opens the configured local `navigateTo` destination without recording a restore hint. An inline password form uses `auth.password` instead. The two configurations are mutually exclusive.
 
 Password and account components resolve the controller from `auth-target` or their owning ancestor. They do not create an independent controller or probe the session. Passwords and challenge values remain local to the immediate request. Public events contain stable status data and no credential values.
 
