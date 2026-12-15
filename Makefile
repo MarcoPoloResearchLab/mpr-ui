@@ -60,15 +60,15 @@ up:
 down:
 	@./down.sh
 
-MPRLAB_GATEWAY_EXECUTABLE ?= mprlab-gateway
+FWD_EXECUTABLE ?= fwd
 
 .PHONY: release publish deploy
 
 release publish deploy:
 	@application_root="$$(git rev-parse --show-toplevel)"; \
-	if ! command -v "$(MPRLAB_GATEWAY_EXECUTABLE)" >/dev/null 2>&1; then \
+	if ! command -v "$(FWD_EXECUTABLE)" >/dev/null 2>&1; then \
 		printf 'Gateway runtime is unavailable: %s. Install a released runtime and add its command directory to PATH.\n' \
-			"$(MPRLAB_GATEWAY_EXECUTABLE)" >&2; \
+			"$(FWD_EXECUTABLE)" >&2; \
 		exit 2; \
 	fi; \
-	exec "$(MPRLAB_GATEWAY_EXECUTABLE)" "$@" --app-root "$${application_root}"
+	exec "$(FWD_EXECUTABLE)" "$@" --app-root "$${application_root}"
