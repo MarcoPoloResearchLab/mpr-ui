@@ -60,9 +60,9 @@ Its September preparation gates are historical records.
 
 ## Release, publication, and deployment
 
-The repository requires the installed `mprlab-gateway` runtime with `release`, `publish`, and `deploy` commands.
+The repository requires the installed `fwd` runtime with `release`, `publish`, and `deploy` commands.
 The `Makefile` passes the current application root through `--app-root`.
-Set `MPRLAB_GATEWAY_EXECUTABLE` to select an installed command outside `PATH`.
+Set `FWD_EXECUTABLE` to select an installed command outside `PATH`.
 
 Run the complete lifecycle only with explicit release, publication, and deployment authorization:
 
