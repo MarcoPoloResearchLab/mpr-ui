@@ -218,6 +218,9 @@ for (const scriptName of ['up.sh', 'down.sh']) {
       encoding: 'utf8',
     });
     assert.equal(result.status, 0, `${scriptName} must accept the current service configuration files`);
+    if (scriptName === 'up.sh') {
+      assert.match(result.stdout, /^Entry URL: http:\/\/localhost:4443\/$/m);
+    }
     const expectedOperation = scriptName === 'up.sh'
       ? ['up', '--build', '--remove-orphans', '--force-recreate']
       : ['down'];
