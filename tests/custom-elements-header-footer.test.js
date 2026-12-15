@@ -5071,6 +5071,184 @@ test('F016: restoring a page invalidates unstarted redirects and disconnect rele
   assert.equal(global.window.dispatchEvent({ type: 'pageshow', persisted: true }), false);
 });
 
+test('F016: a new redirect can replace one that left the page open', async () => {
+  resetEnvironment();
+  const assignments = [];
+  global.location = { origin: 'https://app.example.test', assign: (url) => assignments.push(new URL(url).pathname) };
+  installStorageStub();
+  const library = loadLibrary();
+  const config = createAppleAuthConfig({ appleReturnTo: '/app/' });
+  config.providers.google = { enabled: true, startPath: '/auth/google/start', returnTo: '/app/' };
+  const controller = library.createAuthHeader(attachHostApi(new global.HTMLElement(), new Map()), config);
+  await flushAsync();
+  assert.equal((await controller.startRedirectProvider('google')).provider, 'google');
+  assert.equal((await controller.startRedirectProvider('apple')).provider, 'apple');
+  assert.deepEqual(assignments, ['/auth/google/start', '/auth/apple/start']);
+  controller.destroy();
+});
+
+test('F016: an aborted sign-in navigation makes the buttons available again', async () => {
+  for (const { provider, abortsDuringAssign, hint } of [
+    { provider: 'apple', abortsDuringAssign: false, hint: '1' },
+    { provider: 'apple', abortsDuringAssign: true, hint: null },
+    { provider: 'email', abortsDuringAssign: false, hint: null },
+  ]) {
+    const name = provider + (abortsDuringAssign ? ' during assign' : ' after assign');
+    resetEnvironment();
+    loadLibrary();
+    const storage = installStorageStub();
+    const navigations = [];
+    global.window = createWindowEventTargetStub();
+    global.navigation = createWindowEventTargetStub();
+    global.location = {
+      origin: 'https://app.example.test',
+      assign() {
+        const navigation = new AbortController();
+        navigations.at(-1)?.abort();
+        navigations.push(navigation);
+        global.navigation.dispatchEvent({ type: 'navigate', signal: navigation.signal });
+        if (abortsDuringAssign) navigation.abort();
+      },
+    };
+    try {
+      const { element, buttonHost } = createLoginButtonHarness({ accounts: { id: {} } });
+      const config = createAppleAuthConfig({ appleReturnTo: '/app/' });
+      config.providers.password = { enabled: true, navigateTo: '/app/?auth=password' };
+      element.setAttribute('auth-config', JSON.stringify(config));
+      element.connectedCallback();
+      await flushAsync();
+      const button = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', provider);
+      button.dispatchEvent({ type: 'click' });
+      await flushAsync();
+      if (!abortsDuringAssign) {
+        assert.equal(button.disabled, true, name);
+        navigations[0].abort();
+      }
+      assert.equal(button.disabled, false, name);
+      assert.equal(element.getAttribute('data-mpr-auth-status'), 'unauthenticated', name);
+      assert.equal(storage.getItem('tauth.restore.v1:https%3A%2F%2Fauth.example.test:tenant-test'), hint, name);
+      assert.equal(global.navigation.dispatchEvent({ type: 'navigate' }), false, name);
+      element.disconnectedCallback();
+    } finally {
+      delete global.navigation;
+    }
+  }
+});
+
+test('F016: a late session response leaves a pending redirect unchanged', async () => {
+  const hint = 'tauth.restore.v1:https%3A%2F%2Fauth.example.test:tenant-test';
+  for (const status of [204, 401, 503]) {
+    resetEnvironment();
+    global.location = { origin: 'https://app.example.test', assign() {} };
+    const storage = installStorageStub({ [hint]: '1' });
+    let respond;
+    global.fetch = () => new Promise((resolve) => { respond = resolve; });
+    const library = loadLibrary();
+    const host = attachHostApi(new global.HTMLElement(), new Map());
+    const controller = library.createAuthHeader(host, createAppleAuthConfig({ appleReturnTo: '/app/' }));
+    await flushAsync();
+    await controller.startAppleSignIn();
+    respond({ status, ok: status === 204 });
+    await flushAsync();
+    assert.equal(storage.getItem(hint), '1', String(status));
+    assert.equal(controller.state.status, 'authenticating', String(status));
+    assert.equal(host.__dispatchedEvents.some((event) => event.type === 'mpr-ui:auth:error'), false, String(status));
+    controller.destroy();
+    delete global.fetch;
+  }
+});
+
+test('F016: a TAuth client callback without a session keeps a pending redirect', async () => {
+  resetEnvironment();
+  global.location = { origin: 'https://app.example.test', assign() {} };
+  installStorageStub();
+  let client;
+  global.initAuthClient = (config) => {
+    client = config;
+    return new Promise(() => {});
+  };
+  const library = loadLibrary();
+  const controller = library.createAuthHeader(
+    attachHostApi(new global.HTMLElement(), new Map()),
+    createAppleAuthConfig({ appleReturnTo: '/app/' }),
+  );
+  await flushAsync();
+  await controller.startAppleSignIn();
+  client.onUnauthenticated();
+  assert.equal(controller.state.status, 'authenticating');
+  controller.destroy();
+});
+
+test('F016: a Google nonce response leaves a pending Apple redirect disabled', async () => {
+  resetEnvironment();
+  global.location = { origin: 'https://app.example.test', assign() {} };
+  installStorageStub();
+  let resolveNonce;
+  global.requestNonce = () => new Promise((resolve) => { resolveNonce = resolve; });
+  global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
+  loadLibrary();
+  const { element, buttonHost, renderCalls } = createLoginButtonHarness(global.google);
+  element.setAttribute('auth-config', JSON.stringify(createBothAuthConfig({ appleReturnTo: '/app/' })));
+  element.connectedCallback();
+  await flushAsync();
+  const apple = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'apple');
+  apple.dispatchEvent({ type: 'click' });
+  await flushAsync();
+  resolveNonce('nonce');
+  await flushAsync();
+  assert.equal(renderCalls.length, 1);
+  assert.equal(apple.disabled, true);
+  element.disconnectedCallback();
+});
+
+test('F016: a new provider attempt clears the previous login error', async () => {
+  resetEnvironment();
+  let failure = new Error('Navigation failed');
+  global.location = {
+    origin: 'https://app.example.test',
+    assign() {
+      if (failure) throw failure;
+    },
+  };
+  installStorageStub();
+  loadLibrary();
+  const { element, buttonHost } = createLoginButtonHarness({ accounts: { id: {} } });
+  element.setAttribute('auth-config', JSON.stringify(createAppleAuthConfig({ appleReturnTo: '/app/' })));
+  element.connectedCallback();
+  await flushAsync();
+  const apple = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'apple');
+  apple.dispatchEvent({ type: 'click' });
+  await flushAsync();
+  assert.equal(element.getAttribute('data-mpr-auth-error'), 'mpr-ui.auth.provider_attempt_failed');
+  failure = null;
+  apple.dispatchEvent({ type: 'click' });
+  assert.equal(element.getAttribute('data-mpr-auth-error'), null);
+  element.disconnectedCallback();
+});
+
+test('F016: an icon-only Google redirect names its provider', () => {
+  const config = createAppleAuthConfig();
+  config.providers.google = { enabled: true, startPath: '/auth/google/start', returnTo: '/app/' };
+  for (const { attributes, label } of [
+    { attributes: { variant: 'icon-row' }, label: 'Sign in with Google' },
+    { attributes: { 'button-shape': 'square' }, label: 'Sign in with Google' },
+    { attributes: { 'button-shape': 'circle' }, label: 'Sign in with Google' },
+    { attributes: {}, label: 'Sign in' },
+  ]) {
+    resetEnvironment();
+    loadLibrary();
+    const { element, buttonHost } = createLoginButtonHarness({ accounts: { id: {} } });
+    for (const [name, value] of Object.entries({ 'button-text': 'signin', ...attributes })) {
+      element.setAttribute(name, value);
+    }
+    element.setAttribute('auth-config', JSON.stringify(config));
+    element.connectedCallback();
+    const google = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'google');
+    assert.equal(google.getAttribute('aria-label'), label, JSON.stringify(attributes));
+    element.disconnectedCallback();
+  }
+});
+
 test('F008: Apple provider action is inspectable and navigation is explicit', async () => {
   resetEnvironment();
   const navigationCalls = [];

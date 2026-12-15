@@ -1376,10 +1376,13 @@
     }
   }
 
+  // A session response can arrive after sign-in navigation starts. The returning page still needs the hint.
+  var pendingRedirectHintKeys = new Set();
+
   function clearAuthRestoreHint(authOptions) {
     var storage = authRestoreStorage();
     var key = authRestoreHintKey(authOptions);
-    if (!storage || !key) {
+    if (!storage || !key || pendingRedirectHintKeys.has(key)) {
       return;
     }
     try {
@@ -1463,6 +1466,9 @@
     });
   }
 
+  var authPageRestoreHandlers = new Set();
+  var latestSignInNavigation = null;
+
   function navigateForSignIn(url) {
     var locationObject = requireLocationForRedirect();
     if (typeof locationObject.assign !== "function") {
@@ -1471,10 +1477,31 @@
         "Sign-in requires top-level navigation",
       );
     }
-    locationObject.assign(new URL(url, locationObject.origin).toString());
+    var navigationObject = global.navigation;
+    var signInNavigation = {};
+    function watchSignInNavigation(event) {
+      event.signal.addEventListener("abort", function handleSignInNavigationAbort() {
+        if (latestSignInNavigation === signInNavigation) {
+          Array.from(authPageRestoreHandlers).forEach(function restoreAuthPage(restore) {
+            restore();
+          });
+        }
+      });
+    }
+    latestSignInNavigation = signInNavigation;
+    navigationObject?.addEventListener("navigate", watchSignInNavigation);
+    try {
+      locationObject.assign(new URL(url, locationObject.origin).toString());
+    } finally {
+      navigationObject?.removeEventListener("navigate", watchSignInNavigation);
+    }
   }
 
-  /** @param {() => void} restore */
+  /**
+   * Run a handler when the user returns to a cached page or stops sign-in navigation.
+   *
+   * @param {() => void} restore
+   */
   function watchAuthPageRestore(restore) {
     var windowObject = global.window;
     function handlePageShow(event) {
@@ -1483,7 +1510,9 @@
       }
     }
     windowObject?.addEventListener?.("pageshow", handlePageShow);
+    authPageRestoreHandlers.add(restore);
     return function stopWatchingAuthPageRestore() {
+      authPageRestoreHandlers.delete(restore);
       windowObject?.removeEventListener?.("pageshow", handlePageShow);
     };
   }
@@ -3643,7 +3672,11 @@
           actionsElement,
           authController,
           displayOptions,
-          setActionStatus,
+          function updateGoogleActionStatus(status, googleProviderId) {
+            if (!navigatingProvider) {
+              setActionStatus(status, googleProviderId);
+            }
+          },
         );
         providerButtons.push(googleProviderAction.target);
         cleanupHandlers.push(googleProviderAction.cleanup);
@@ -5987,11 +6020,14 @@
      * @returns {Promise<NormalizedProviderActionOptions>}
      */
     function startRedirectProvider(providerId) {
-      if (redirectAttempt) {
+      if (redirectAttempt && !redirectAttempt.hasNavigated) {
         return redirectAttempt.promise;
       }
       var providerAction = prepareRedirectProvider(providerId);
+      cancelPendingRedirect();
       var attempt = {
+        hasNavigated: false,
+        hintKey: authRestoreHintKey(options),
         preserveHint: hasAuthRestoreHint(options),
         stopWatching: watchAuthPageRestore(function restoreRedirectStatus() {
           cancelPendingRedirect();
@@ -6004,6 +6040,7 @@
       };
       authSignalVersion += 1;
       rememberAuthRestoreHint(options);
+      pendingRedirectHintKeys.add(attempt.hintKey);
       attempt.promise = Promise.resolve().then(function navigateToProvider() {
         if (isDestroyed || redirectAttempt !== attempt) {
           throw createAuthConfigError(
@@ -6014,6 +6051,7 @@
         navigateForSignIn(providerAction.url);
         // A successful return may already have established a session in another document.
         attempt.preserveHint = true;
+        attempt.hasNavigated = true;
         return providerAction;
       }).catch(function handleRedirectFailure(error) {
         if (redirectAttempt === attempt) {
@@ -6041,6 +6079,7 @@
         return;
       }
       redirectAttempt.stopWatching();
+      pendingRedirectHintKeys.delete(redirectAttempt.hintKey);
       if (!redirectAttempt.preserveHint) {
         clearAuthRestoreHint(options);
       }
@@ -6152,7 +6191,7 @@
     }
 
     function handleUnauthenticatedCallback() {
-      if (isDestroyed) {
+      if (isDestroyed || (redirectAttempt && !state.profile)) {
         return;
       }
       authSignalVersion += 1;
@@ -6167,6 +6206,7 @@
       var currentLifecycleVersion = lifecycleVersion;
       if (
         !hasCompletedInitialBootstrap &&
+        !redirectAttempt &&
         state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED
       ) {
         updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING);
@@ -6220,6 +6260,9 @@
             markAuthenticated(profile);
             return;
           }
+          if (redirectAttempt) {
+            return;
+          }
           markUnauthenticated({ emit: false });
         })
         .catch(function handleSessionVerificationFailure(error) {
@@ -6227,6 +6270,9 @@
             return;
           }
           if (!isRetryableAuthSessionError(error)) {
+            if (redirectAttempt) {
+              return;
+            }
             clearAuthRestoreHint(options);
             markUnauthenticated({ emit: false });
             emitError("mpr-ui.auth.bootstrap_failed", {
@@ -6238,9 +6284,11 @@
             });
             return;
           }
-          updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING, {
-            source: "session-verification",
-          });
+          if (!redirectAttempt) {
+            updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING, {
+              source: "session-verification",
+            });
+          }
           return waitForAuthSessionRetry(attempt).then(function retryBootstrap() {
             return runBootstrapAttempt(attempt + 1);
           });
@@ -7839,9 +7887,9 @@
     "mpr-auth-provider-chooser[variant='icon-row'],mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row']{inline-size:max-content;max-inline-size:100%;--mpr-auth-provider-radius:6px}" +
     ".mpr-auth-provider-chooser__mark--google img{display:block;inline-size:200%;block-size:200%;max-inline-size:none;flex:none;clip-path:inset(12%)}" +
     AUTH_PROVIDER_ICON_ROW_SELECTOR +
-    " :is(.mpr-auth-provider-chooser__actions,.mpr-auth-actions__controls){display:inline-grid;grid-auto-flow:column;grid-auto-columns:var(--mpr-auth-provider-size,40px);grid-template-columns:none;gap:max(5px,calc(var(--mpr-auth-provider-size,40px) / 10));inline-size:max-content;max-inline-size:100%}" +
+    " :is(.mpr-auth-provider-chooser__actions,.mpr-auth-actions__controls){display:inline-grid;grid-auto-flow:column;grid-auto-columns:var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1)));grid-template-columns:none;gap:max(5px,calc(var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1))) / 10));inline-size:max-content;max-inline-size:100%}" +
     AUTH_PROVIDER_ICON_ROW_SELECTOR +
-    " .mpr-auth-provider-chooser__action{position:relative;grid-template-columns:1fr;place-items:center;inline-size:var(--mpr-auth-provider-size,40px);block-size:var(--mpr-auth-provider-size,40px);min-inline-size:0;min-block-size:0;padding:0;border:1px solid #747775;border-radius:0 0 6px 0;background:#fff;color:#1f1f1f;overflow:hidden}" +
+    " .mpr-auth-provider-chooser__action{position:relative;grid-template-columns:1fr;place-items:center;inline-size:var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1)));block-size:var(--mpr-auth-provider-size,calc(40px * var(--mpr-auth-provider-scale,1)));min-inline-size:0;min-block-size:0;padding:0;border:1px solid #747775;border-radius:0 0 6px 0;background:#fff;color:#1f1f1f;overflow:hidden}" +
     AUTH_PROVIDER_ICON_ROW_SELECTOR +
     " .mpr-auth-provider-chooser__action:hover{border-color:#1f1f1f;box-shadow:0 1px 3px rgb(0 0 0 / 18%)}" +
     AUTH_PROVIDER_ICON_ROW_SELECTOR +
@@ -18201,6 +18249,16 @@
           this.__releaseAuthController();
           this.__providerActionsHost = null;
         }
+        __watchSharedAuthOptions(sharedController) {
+          if (this.__authOptionsEventTarget) {
+            return;
+          }
+          this.__authOptionsEventTarget = sharedController.host;
+          this.__authOptionsEventTarget.addEventListener(
+            AUTH_OPTIONS_CHANGE_EVENT,
+            this.__authOptionsEventHandler,
+          );
+        }
         __releaseAuthController() {
           if (this.__authOptionsEventTarget) {
             this.__authOptionsEventTarget.removeEventListener(
@@ -18280,6 +18338,9 @@
               this.__providerActionsCleanup = null;
             }
             this.__releaseAuthController();
+            if (sharedController && authOptions) {
+              this.__watchSharedAuthOptions(sharedController);
+            }
             clearNodeContents(container);
             this.removeAttribute("data-mpr-auth-providers");
             this.setAttribute(
@@ -18306,13 +18367,7 @@
               this.__releaseAuthController();
               this.__authController = sharedController;
             }
-            if (!this.__authOptionsEventTarget) {
-              this.__authOptionsEventTarget = sharedController.host;
-              this.__authOptionsEventTarget.addEventListener(
-                AUTH_OPTIONS_CHANGE_EVENT,
-                this.__authOptionsEventHandler,
-              );
-            }
+            this.__watchSharedAuthOptions(sharedController);
           } else if (!this.__ownsAuthController) {
             this.__releaseAuthController();
           }
@@ -18334,11 +18389,17 @@
           }
           var loginElement = this;
           var buttonOptions = buildLoginButtonDisplayOptions(loginElement);
+          var hidesButtonText =
+            iconRow ||
+            buttonOptions.shape === LOGIN_BUTTON_SHAPE.SQUARE ||
+            buttonOptions.shape === LOGIN_BUTTON_SHAPE.CIRCLE;
           var buttonLabel = normalizeGoogleSignInButtonLabel(
-            buttonOptions.text,
+            hidesButtonText && buttonOptions.text === GOOGLE_SIGNIN_TEXT_OPTION.SIGN_IN
+              ? GOOGLE_SIGNIN_TEXT_OPTION.SIGN_IN_WITH
+              : buttonOptions.text,
             AUTH_ACTION_LABELS.google,
           );
-          applyLoginButtonPresentation(container, buttonOptions);
+          applyLoginButtonPresentation(container, iconRow ? {} : buttonOptions);
           var providerActions = mountAuthProviderActions(
             loginElement,
             container,
@@ -18349,6 +18410,9 @@
               iconRow: iconRow,
               googleLabel: buttonLabel,
               googleButtonOptions: buttonOptions,
+              handleStart: function handleLoginProviderStart() {
+                loginElement.removeAttribute("data-mpr-auth-error");
+              },
               handleError: function handleLoginProviderError(providerId, error) {
                 loginElement.setAttribute(
                   "data-mpr-auth-error",

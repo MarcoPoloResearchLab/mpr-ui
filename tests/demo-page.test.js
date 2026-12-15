@@ -68,9 +68,10 @@ test('make exposes the complete local demo lifecycle', () => {
 
 test('auth provider chooser icon-row CSS is compact and declarative', () => {
   assert.match(sharedCss, /mpr-auth-provider-chooser\[variant='icon-row'\]/);
-  assert.match(sharedCss, /grid-auto-columns: var\(--mpr-auth-provider-size, 40px\)/);
-  assert.match(sharedCss, /inline-size: var\(--mpr-auth-provider-size, 40px\)/);
-  assert.match(sharedCss, /block-size: var\(--mpr-auth-provider-size, 40px\)/);
+  const size = 'var(--mpr-auth-provider-size, calc(40px * var(--mpr-auth-provider-scale, 1)))';
+  for (const property of ['grid-auto-columns', 'inline-size', 'block-size']) {
+    assert.ok(sharedCss.includes('  ' + property + ': ' + size + ';'), property);
+  }
   assert.doesNotMatch(sharedCss, /mpr-auth-provider-chooser__action--email[\s\S]*border-style/);
 });
 

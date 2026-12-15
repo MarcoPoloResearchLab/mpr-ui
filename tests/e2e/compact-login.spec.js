@@ -115,6 +115,83 @@ test('F016: a compact row rejects GIS and can return to a redirect configuration
   await expect(login.getByRole('button')).toHaveCount(3);
 });
 
+test('F016: a shared compact row follows its owner from GIS to a redirect configuration', async ({ page }) => {
+  await openCompactLogin(page);
+  const gis = { enabled: true, clientId: 'gis', loginPath: '/google', noncePath: '/nonce' };
+  await page.evaluate((auth) => {
+    document.querySelector('mpr-login-button').id = 'owner';
+    const shared = document.createElement('mpr-login-button');
+    shared.id = 'shared';
+    shared.setAttribute('variant', 'icon-row');
+    shared.setAttribute('auth-target', '#owner');
+    document.querySelector('#owner').removeAttribute('variant');
+    document.querySelector('#owner').setAttribute('auth-config', JSON.stringify(auth));
+    document.body.append(shared);
+  }, { ...AUTH, providers: { ...AUTH.providers, google: gis } });
+  const shared = page.locator('#shared');
+  await expect(shared).toHaveAttribute('data-mpr-auth-error', 'mpr-ui.auth.config_value_invalid');
+  await expect(shared.getByRole('button')).toHaveCount(0);
+  await page.locator('#owner').evaluate((element, auth) =>
+    element.setAttribute('auth-config', JSON.stringify(auth)), AUTH);
+  await expect(shared).not.toHaveAttribute('data-mpr-auth-error');
+  await expect(shared.getByRole('button')).toHaveCount(3);
+});
+
+test('F016: button-shape leaves a compact row at its own size', async ({ page }) => {
+  const login = await openCompactLogin(page);
+  await login.evaluate((element, auth) => {
+    element.setAttribute('button-shape', 'square');
+    element.setAttribute('auth-config', JSON.stringify({
+      ...auth, providers: { ...auth.providers, apple: { enabled: false }, password: { enabled: false } },
+    }));
+  }, AUTH);
+  const button = await login.getByRole('button').boundingBox();
+  const container = await login.locator('.mpr-login-button').boundingBox();
+  expect(button?.width).toBe(40);
+  expect(container?.width).toBeGreaterThanOrEqual(40);
+});
+
+for (const includeStylesheet of [true, false]) {
+  test('F016: a chooser icon row follows the header size ' + (includeStylesheet ? 'with' : 'without') + ' the stylesheet', async ({ page }) => {
+    await openCompactLogin(page, includeStylesheet);
+    const widths = await page.evaluate(() => ['small', 'normal'].map((size) => {
+      const header = document.createElement('mpr-header');
+      header.setAttribute('size', size);
+      header.innerHTML = '<div slot="aux"><mpr-auth-provider-chooser variant="icon-row" providers=\'["google"]\'></mpr-auth-provider-chooser></div>';
+      document.body.append(header);
+      return header.querySelector('mpr-auth-provider-chooser button').getBoundingClientRect().width;
+    }));
+    expect(widths[0]).toBeCloseTo(32.8, 1);
+    expect(widths[1]).toBe(40);
+  });
+}
+
+for (const provider of ['google', 'email']) {
+  test('F016: stopping a slow ' + provider + ' navigation makes the row available again', async ({ page }) => {
+    const login = await openCompactLogin(page);
+    const destination = provider === 'email' ? APP_ORIGIN + '/app/' : AUTH_ORIGIN + '/auth/google/start';
+    /** @type {() => void} */
+    let release = () => {};
+    const released = new Promise((resolve) => { release = () => resolve(undefined); });
+    await page.route(destination + '**', async (route) => {
+      await released;
+      await route.abort().catch(() => {});
+    });
+    const disabled = login.evaluate((element, providerId) => new Promise((resolve) => {
+      const button = element.querySelector('[data-mpr-auth-provider="' + providerId + '"]');
+      button.click();
+      setTimeout(() => {
+        const before = button.disabled;
+        window.stop();
+        setTimeout(() => resolve([before, button.disabled]), 50);
+      }, 200);
+    }), provider);
+    expect(await disabled).toEqual([true, false]);
+    await expect(login).toHaveAttribute('data-mpr-auth-status', 'unauthenticated');
+    release();
+  });
+}
+
 for (const provider of ['google', 'apple', 'email']) {
   test('F016: returning to a cached page re-enables ' + provider + ' and its siblings', async ({ page }) => {
     const login = await openCompactLogin(page);

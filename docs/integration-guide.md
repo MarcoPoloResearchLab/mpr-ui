@@ -245,11 +245,11 @@ providers:
     navigateTo: "/app/?auth=password&billing_plan=pro"
 ```
 
-The row shows the enabled buttons in Google, Apple, and email order. Keyboard focus follows that order. The icons have accessible names. Email navigation leaves the restore hint unchanged. When the user returns with the browser's Back button, the row is ready for another selection.
+The row shows the enabled buttons in Google, Apple, and email order. Keyboard focus follows that order. The icons have accessible names. Email navigation leaves the restore hint unchanged. When the user stops the navigation or returns with the browser's Back button, the row is ready for another selection.
 
 The Google redirect requires a TAuth tenant with a registered Google callback. Omit the GIS script on this page.
 
-Each button is a 40 px square on a white background. The gap is at least 5 px. Set `--mpr-auth-provider-size` on the login button or its container to change the size. For example, use `44px` for a mobile header or `48px` for a sign-in panel.
+Each button is a 40 px square on a white background. The gap is at least 5 px. Inside `mpr-header`, the default size follows the header `size`. Set `--mpr-auth-provider-size` on the login button or its container to change the size. The `button-theme`, `button-size`, and `button-shape` attributes do not change an icon row. For example, use `44px` for a mobile header or `48px` for a sign-in panel.
 
 ### Password and account actions
 
@@ -383,7 +383,7 @@ For a branded page, set the documented custom properties on the component or an 
 
 | Custom property | Purpose |
 | --- | --- |
-| `--mpr-auth-provider-size` | Side length of each square button in `icon-row`. Defaults to `40px`. |
+| `--mpr-auth-provider-size` | Side length of each square button in `icon-row`. Defaults to `40px`, scaled by the header `size` inside `mpr-header`. |
 | `--mpr-login-button-inline-size` | Control width, for example `100%` inside a login panel. |
 | `--mpr-login-button-background` | Control background. |
 | `--mpr-login-button-border-color` | Control border color. |

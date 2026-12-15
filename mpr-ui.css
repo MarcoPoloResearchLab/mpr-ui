@@ -382,9 +382,9 @@ mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] {
   .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) :is(.mpr-auth-provider-chooser__actions, .mpr-auth-actions__controls) {
   display: inline-grid;
   grid-auto-flow: column;
-  grid-auto-columns: var(--mpr-auth-provider-size, 40px);
+  grid-auto-columns: var(--mpr-auth-provider-size, calc(40px * var(--mpr-auth-provider-scale, 1)));
   grid-template-columns: none;
-  gap: max(5px, calc(var(--mpr-auth-provider-size, 40px) / 10));
+  gap: max(5px, calc(var(--mpr-auth-provider-size, calc(40px * var(--mpr-auth-provider-scale, 1))) / 10));
   inline-size: max-content;
   max-inline-size: 100%;
 }
@@ -395,8 +395,8 @@ mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] {
   position: relative;
   grid-template-columns: 1fr;
   place-items: center;
-  inline-size: var(--mpr-auth-provider-size, 40px);
-  block-size: var(--mpr-auth-provider-size, 40px);
+  inline-size: var(--mpr-auth-provider-size, calc(40px * var(--mpr-auth-provider-scale, 1)));
+  block-size: var(--mpr-auth-provider-size, calc(40px * var(--mpr-auth-provider-scale, 1)));
   min-inline-size: 0;
   min-block-size: 0;
   padding: 0;
