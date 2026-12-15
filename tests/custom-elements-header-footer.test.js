@@ -4943,6 +4943,27 @@ test('Apple sign-in embeds the Apple-provided artwork without a network request'
   assert.equal(action.getAttribute('aria-label'), 'Sign in with Apple');
 });
 
+test('F016: compact Google and Apple actions embed the provider artwork', () => {
+  resetEnvironment();
+  loadLibrary();
+  const { element, buttonHost } = createLoginButtonHarness({ accounts: { id: {} } });
+  const config = createAppleAuthConfig();
+  config.providers.google = { enabled: true, startPath: '/auth/google/start', returnTo: '/app' };
+  element.setAttribute('auth-config', JSON.stringify(config));
+  element.setAttribute('variant', 'icon-row');
+  element.connectedCallback();
+  for (const [provider, digest] of Object.entries({
+    google: 'f59c30836a255f81bb2ebe201f1f73dbc5261dc63cf854adc068a65264a7ee5e',
+    apple: 'a66d1973508ed37be676c7446411ed14eb0ebefe6f89465fe13c5b8638f31b0e',
+  })) {
+    const mark = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-provider-mark', provider);
+    const png = mark.innerHTML.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/);
+    assert.ok(png, provider);
+    assert.equal(createHash('sha256').update(Buffer.from(png[1], 'base64')).digest('hex'), digest);
+    assert.equal(mark.getAttribute('aria-hidden'), 'true');
+  }
+});
+
 test('literal Apple return targets accept only same-origin app paths with ordinary queries', () => {
   resetEnvironment();
   const library = loadLibrary();
@@ -4973,6 +4994,81 @@ test('literal Apple return targets accept only same-origin app paths with ordina
       { code: 'mpr-ui.auth.config_value_invalid' },
     );
   }
+});
+
+test('F016: Google redirect owns a single pending attempt and clears its restore hint on failure', async () => {
+  resetEnvironment();
+  const navigationCalls = [];
+  global.location = {
+    origin: 'https://app.example.test',
+    href: 'https://app.example.test/?plan=agency&state=redacted&code=redacted&credential=bad' +
+      '&%53TATE=bad&code_verifier=bad&auth=password&%73ignature=bad&plan=pro&SIGNed_Request=bad#fragment',
+    assign(url) {
+      navigationCalls.push(url);
+      throw new Error('Navigation failed');
+    },
+  };
+  const storage = installStorageStub();
+  const library = loadLibrary();
+  const config = createAppleAuthConfig();
+  config.providers.google = { enabled: true, startPath: '/auth/google/start', returnTo: 'current-url' };
+  const host = attachHostApi(new global.HTMLElement(), new Map());
+  const controller = library.createAuthHeader(host, config);
+  host.__authController = controller;
+  await flushAsync();
+
+  const hint = 'tauth.restore.v1:https%3A%2F%2Fauth.example.test:tenant-test';
+  const prepared = library.testing.prepareRedirectProvider(host, 'google');
+  assert.equal(prepared.provider, 'google');
+  assert.equal(new URL(prepared.url).searchParams.get('return_to'), 'https://app.example.test/?plan=agency&auth=password&plan=pro');
+  assert.deepEqual(navigationCalls, []);
+  assert.equal(storage.getItem(hint), null);
+  const attempt = library.testing.navigateRedirectProvider(host, 'google');
+  assert.equal(storage.getItem(hint), '1');
+  assert.equal(controller.state.status, 'authenticating');
+  assert.equal(library.testing.navigateRedirectProvider(host, 'google'), attempt);
+  await assert.rejects(attempt, /Navigation failed/);
+  assert.deepEqual(navigationCalls, [prepared.url]);
+  assert.equal(storage.getItem(hint), null);
+  assert.equal(controller.state.status, 'unauthenticated');
+  storage.setItem(hint, '1');
+  await assert.rejects(controller.startRedirectProvider('google'), /Navigation failed/);
+  assert.equal(storage.getItem(hint), '1', 'a previous session hint survives a failed redirect');
+  storage.clear();
+  await assert.rejects(controller.prepareGoogleNonce(), { code: 'mpr-ui.auth.provider_disabled' });
+  controller.updateOptions(createBothAuthConfig());
+  assert.throws(() => library.testing.prepareRedirectProvider(host, 'google'), {
+    code: 'mpr-ui.auth.provider_disabled',
+  });
+  controller.destroy();
+});
+
+test('F016: restoring a page invalidates unstarted redirects and disconnect releases pending listeners', async () => {
+  resetEnvironment();
+  loadLibrary();
+  const storage = installStorageStub();
+  const assignments = [];
+  global.window = createWindowEventTargetStub();
+  global.location = { origin: 'https://app.example.test', assign: (url) => assignments.push(url) };
+  const { element, buttonHost } = createLoginButtonHarness({ accounts: { id: {} } });
+  const config = createAppleAuthConfig();
+  config.providers.password = { enabled: true, navigateTo: '/app/?auth=password' };
+  element.setAttribute('auth-config', JSON.stringify(config));
+  element.connectedCallback();
+  await flushAsync();
+  const apple = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'apple');
+  apple.dispatchEvent({ type: 'click' });
+  global.window.dispatchEvent({ type: 'pageshow', persisted: true });
+  await flushAsync();
+  assert.deepEqual(assignments, []);
+  assert.equal(storage.getItem('tauth.restore.v1:https%3A%2F%2Fauth.example.test:tenant-test'), null);
+  assert.equal(apple.disabled, false);
+  assert.equal(element.getAttribute('data-mpr-auth-error'), null);
+  const email = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'email');
+  email.dispatchEvent({ type: 'click' });
+  assert.deepEqual(assignments, ['https://app.example.test/app/?auth=password']);
+  element.disconnectedCallback();
+  assert.equal(global.window.dispatchEvent({ type: 'pageshow', persisted: true }), false);
 });
 
 test('F008: Apple provider action is inspectable and navigation is explicit', async () => {
@@ -6013,6 +6109,24 @@ test('F007: account panel actions require shared authenticated state and submit 
     walkStubTree(unauthenticatedElement).some((node) => node.tagName === 'FORM'),
     false,
   );
+});
+
+test('F016: Google redirects cannot initialize the GIS account-link control', () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const AccountPanelElement = global.customElements.get('mpr-account-panel');
+  const authConfig = createPasswordAccountAuthConfig();
+  authConfig.providers.google = { enabled: true, startPath: '/auth/google/start', returnTo: '/app/' };
+  const panel = attachChildTreeApi(attachHostApi(new AccountPanelElement(), new Map()));
+  panel.ownerDocument = global.document;
+  panel.__authControllerOverride = {
+    host: createStubNode({ supportsEvents: true }),
+    state: { status: 'unauthenticated', profile: null, options: library.createAuthOptions(authConfig) },
+  };
+  panel.setAttribute('action', 'google-link');
+  panel.setAttribute('auth-config', JSON.stringify(authConfig));
+  panel.connectedCallback();
+  assert.equal(panel.getAttribute('data-mpr-account-panel-error'), 'mpr-ui.auth.provider_disabled');
 });
 
 test('B061: account panel renders the official nonce-bound Google link button', async () => {

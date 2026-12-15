@@ -367,45 +367,90 @@ mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] {
   --mpr-auth-provider-radius: 6px;
 }
 
-mpr-auth-provider-chooser[variant='icon-row'] .mpr-auth-provider-chooser__actions,
-mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__actions,
-.mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__actions {
+/* The shared border replaces the Google download’s outer frame. Keep its centered G intact. */
+.mpr-auth-provider-chooser__mark--google img {
+  display: block;
+  inline-size: 200%;
+  block-size: 200%;
+  max-inline-size: none;
+  flex: none;
+  clip-path: inset(12%);
+}
+
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) :is(.mpr-auth-provider-chooser__actions, .mpr-auth-actions__controls) {
   display: inline-grid;
   grid-auto-flow: column;
-  grid-auto-columns: calc(2.25rem * var(--mpr-auth-provider-scale, 1));
+  grid-auto-columns: var(--mpr-auth-provider-size, 40px);
   grid-template-columns: none;
-  gap: calc(0.3rem * var(--mpr-auth-provider-scale, 1));
+  gap: max(5px, calc(var(--mpr-auth-provider-size, 40px) / 10));
   inline-size: max-content;
   max-inline-size: 100%;
 }
 
-mpr-auth-provider-chooser[variant='icon-row'] .mpr-auth-provider-chooser__action,
-mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__action,
-.mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__action {
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__action {
   position: relative;
   grid-template-columns: 1fr;
   place-items: center;
-  justify-items: center;
-  inline-size: calc(2.25rem * var(--mpr-auth-provider-scale, 1));
-  block-size: calc(2.25rem * var(--mpr-auth-provider-scale, 1));
-  min-inline-size: calc(2.25rem * var(--mpr-auth-provider-scale, 1));
-  min-block-size: calc(2.25rem * var(--mpr-auth-provider-scale, 1));
+  inline-size: var(--mpr-auth-provider-size, 40px);
+  block-size: var(--mpr-auth-provider-size, 40px);
+  min-inline-size: 0;
+  min-block-size: 0;
   padding: 0;
-  aspect-ratio: 1 / 1;
+  border: 1px solid #747775;
+  border-radius: 0 0 6px 0;
+  background: #fff;
+  color: #1f1f1f;
   overflow: hidden;
 }
 
-mpr-auth-provider-chooser[variant='icon-row'] .mpr-auth-provider-chooser__mark,
-mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__mark,
-.mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__mark {
-  grid-column: 1;
-  inline-size: calc(1.1rem * var(--mpr-auth-provider-scale, 1));
-  block-size: calc(1.1rem * var(--mpr-auth-provider-scale, 1));
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__action:hover {
+  border-color: #1f1f1f;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
 }
 
-mpr-auth-provider-chooser[variant='icon-row'] .mpr-auth-provider-chooser__label,
-mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__label,
-.mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'] .mpr-auth-provider-chooser__label {
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__action:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: 1px;
+}
+
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__mark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__mark img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__mark svg {
+  inline-size: 60%;
+  block-size: 60%;
+}
+
+:is(mpr-auth-provider-chooser[variant='icon-row'],
+  .mpr-auth-provider-chooser[data-mpr-auth-provider-variant='icon-row'],
+  .mpr-login-button .mpr-auth-actions[data-mpr-auth-provider-variant='icon-row']) .mpr-auth-provider-chooser__label {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;

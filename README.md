@@ -78,8 +78,10 @@ Use the [integration guide](docs/integration-guide.md) for the complete setup:
 4. Wait for `mpr-ui:auth:authenticated` before you display authenticated application content.
 5. Send protected requests through `MPRUI.authenticatedFetch()`.
 
-Google uses the official popup button and a TAuth nonce.
-Apple uses a TAuth redirect with an HTTPS provider callback.
+Google supports the Google Identity Services popup or a TAuth redirect. Apple uses a TAuth redirect.
+For [one row of sign-in icons](docs/integration-guide.md#compact-sign-in), use `<mpr-login-button variant="icon-row">`.
+Configure redirects for the enabled identity providers. Email can open a local page or display the password form.
+
 The provider chooser emits intent events only.
 Protected requests coordinate session recovery across requests and browser tabs.
 Mutation replay requires explicit caller policy and authorization before server domain work.

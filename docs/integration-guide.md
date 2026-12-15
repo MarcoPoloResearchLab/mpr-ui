@@ -24,7 +24,7 @@ Do not introduce a second path through direct `tauth.js` loading or template-lev
 Load assets in this order:
 
 1. `mpr-ui.css`
-2. Google Identity Services when Google is enabled
+2. Google Identity Services (GIS) for popup sign-in or Google account linking
 3. `js-yaml`
 4. `mpr-ui-config.js`
 5. a bundle marker with `data-mpr-ui-bundle-src`
@@ -52,10 +52,10 @@ Load assets in this order:
 Your backend must provide:
 
 - `GET /config-ui.yaml`
-- `POST /auth/nonce`
-- `POST /auth/google`
+- `POST /auth/nonce` and `POST /auth/google` for GIS sign-in
+- `GET /auth/google/start` for Google redirects
 - `GET /auth/apple/start` when Apple is enabled
-- the configured `/auth/password/*` routes when password auth is enabled
+- the configured `/auth/password/*` routes for password forms
 - the configured `/auth/account/*` routes when account management is present
 - `POST /auth/logout`
 - `GET /auth/session`, or the exact path in `auth.sessionPath`
@@ -118,15 +118,16 @@ Rules:
 - `tenantId` is required and non-empty.
 - `logoutPath` and `sessionPath` are required and explicit.
 - `providers.google`, `providers.apple`, and `providers.password` are required. At least one provider is enabled.
-- enabled Google requires `clientId`, `loginPath`, and `noncePath`.
+- Enable Google with exactly one set of fields. Use `clientId`, `loginPath`, and `noncePath` for GIS or `startPath` and `returnTo` for redirects.
 - enabled Apple requires `startPath`, `returnTo`, and an approved `label`.
-- enabled password auth requires `loginPath`, `signupPath`, `verifyEmailPath`, `resetStartPath`, and `resetCompletePath` in `auth.password`.
+- For an inline email form, enable the password provider and supply `loginPath`, `signupPath`, `verifyEmailPath`, `resetStartPath`, and `resetCompletePath` in `auth.password`.
+- For email navigation, enable the password provider and supply `providers.password.navigateTo`. Omit `auth.password` on that surface. Use an absolute path on the application origin with an optional query.
 - `auth.password.invitationCompletePath` is optional. Configure it when the tenant provides an invitation recipient page. The invitation form requires it; other password flows do not.
 - `auth.password.invitationPreviewPath` enables display of a verified recipient email on the invitation form. The endpoint accepts `{ token }` and returns `{ email }` for a valid invitation.
 - `auth.password.resetEnabled` is an optional boolean. Set it to `false` to hide recovery navigation and reject reset actions. Omission and `true` enable shared recovery behavior.
 - account panels require every path in `auth.account`.
 - a disabled provider contains only `enabled: false`.
-- Apple `returnTo` is `current-url`, `current-origin`, or a same-origin path with an optional application query. Use a fragment-free path and query parameters that are distinct from Apple callback and credential fields.
+- Google and Apple `returnTo` accept `current-url`, `current-origin`, or a same-origin path with an optional application query. Literal destinations for `returnTo` and `navigateTo` must omit fragments, callback parameters, and credential fields.
 - Protected apps must configure a non-empty `sessionPath` for `MPRUI.authenticatedFetch()`.
 - each `window.location.origin` must match exactly one environment.
 
@@ -210,13 +211,45 @@ For login controls in a dialog, set `auth-target="#site-header"` on `<mpr-login-
 
 The owning header or login button renders the provider set from `/config-ui.yaml`. Google, Apple, and password can be enabled independently or together. The surface uses one auth controller, and provider actions do not create duplicate session or profile probes.
 
-The header uses compact square provider actions with accessible names. The login button uses full provider text and its configured presentation.
+The header uses compact provider actions with accessible names. The standalone login button uses the presentation in its markup.
 
-The Apple action embeds artwork from Apple's button API. If the page sets a Content Security Policy, allow `data:` in `img-src` for the image. A standalone login control wraps its provider actions when the available width is small. [Apple button documentation](https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms)
+The Google and Apple redirect actions embed images from the [Google sign-in assets](https://developers.google.com/identity/branding-guidelines#download-brand-icons) and [Apple button API](https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms). If the page sets a Content Security Policy, allow `data:` in `img-src`.
 
-Apple is a redirect provider. The action builds the configured TAuth `startPath` with `tenant_id` and a validated `return_to`. It records a restore hint and emits an authenticating status. It then navigates the top-level page. TAuth handles the callback and session cookies. The returned page uses `sessionPath` and emits the ordinary `mpr-ui:auth:*` lifecycle.
+Google and Apple redirects use the configured TAuth `startPath` with `tenant_id` and a validated `return_to`. The controller records a restore hint and emits `authenticating` before top-level navigation. TAuth handles the provider callback and session cookies. The returning page uses `sessionPath` and emits the ordinary `mpr-ui:auth:*` lifecycle.
 
-Apple Developer portal values belong to TAuth and deployment configuration. Browser config contains only enablement, start path, tenant ID, return policy, and approved label.
+Keep provider secrets and registered callback details in TAuth and its deployment configuration.
+
+### Compact sign-in
+
+Use an icon row when the page already explains that the buttons start sign-in.
+
+```html
+<mpr-login-button variant="icon-row" data-config-url="/config-ui.yaml"></mpr-login-button>
+```
+
+For a public page that opens the email form on `/app/`, use this provider map under `auth`. The application at `/app/` supplies its own `auth.password` routes for the form.
+
+```yaml
+providers:
+  google:
+    enabled: true
+    startPath: "/auth/google/start"
+    returnTo: "/app/?billing_plan=pro"
+  apple:
+    enabled: true
+    startPath: "/auth/apple/start"
+    returnTo: "/app/?billing_plan=pro"
+    label: "Sign in with Apple"
+  password:
+    enabled: true
+    navigateTo: "/app/?auth=password&billing_plan=pro"
+```
+
+The row shows the enabled buttons in Google, Apple, and email order. Keyboard focus follows that order. The icons have accessible names. Email navigation leaves the restore hint unchanged. When the user returns with the browser's Back button, the row is ready for another selection.
+
+The Google redirect requires a TAuth tenant with a registered Google callback. Omit the GIS script on this page.
+
+Each button is a 40 px square on a white background. The gap is at least 5 px. Set `--mpr-auth-provider-size` on the login button or its container to change the size. For example, use `44px` for a mobile header or `48px` for a sign-in panel.
 
 ### Password and account actions
 
@@ -258,7 +291,7 @@ Use `<mpr-account-panel>` for authenticated account actions. Set one explicit `a
 
 The config loader applies `auth-config` to both component types. `auth-target` names the owning header or login button when the component is outside that element. Each component uses the owning controller state and never creates a separate session probe.
 
-The `google-link` action renders the official Google Identity Services button.
+The `google-link` action requires the GIS provider configuration and renders the official Google Identity Services button.
 It requests and refreshes a TAuth nonce through the owning controller. Google
 returns the ID token to the JavaScript callback. The component sends the ID
 token and nonce to the configured account link endpoint. It does not use One
@@ -275,9 +308,9 @@ Password and token values remain local to the immediate request. Do not copy the
 
 TAuth owns password policy, challenge lifecycle, cookie issuance, identity rules, and account state. `mpr-ui` owns controls, browser validation, request wiring, status UI, and auth events. Host apps own route protection, app-specific profile data, and bespoke account-policy decisions.
 
-Use `current-url` when the app must return to the current path and safe query values. `mpr-ui` removes callback-shaped query values and the fragment. Use `current-origin` for the origin root. A same-origin path can carry an application query such as `/app/?billing_plan=pro` to its destination.
+Use `current-url` to return to the current path and safe query values. The controller removes the fragment and any callback or credential parameters. It decodes parameter names and ignores case when it checks them. For example, it removes `%53TATE` and `credential` but keeps `billing_plan=pro` and `auth=password`. A literal `returnTo` or `navigateTo` path with a reserved parameter fails validation. Use `current-origin` for the origin root.
 
-For test automation, `MPRUI.testing.prepareRedirectProvider(target, "apple")` inspects the validated action without navigation. `MPRUI.testing.navigateRedirectProvider(target, "apple")` performs navigation explicitly.
+For test automation, `MPRUI.testing.prepareRedirectProvider(target, providerId)` inspects the validated action without navigation. `MPRUI.testing.navigateRedirectProvider(target, providerId)` performs navigation explicitly. The provider ID is `"google"` or `"apple"` for an enabled redirect.
 
 ### Multi-provider chooser primitive
 
@@ -311,7 +344,7 @@ Integration rules:
 What the loader applies automatically:
 
 - one validated `auth-config` JSON object on `<mpr-header>`, `<mpr-login-button>`, `<mpr-user>`, `<mpr-password-auth>`, and `<mpr-account-panel>`
-- No presentation attributes. Static `button-*` markup remains authoritative for `<mpr-login-button>`.
+- The markup on `<mpr-login-button>` controls `variant` and `button-*` presentation.
 
 What your template still owns:
 
@@ -328,13 +361,11 @@ What your template still owns:
 
 `<mpr-login-button>` renders the complete enabled provider action set. Without `auth-target`, it owns the auth controller. With `auth-target`, it uses the specified owner's controller.
 
-On initialization, it renders accessible provider controls with focus and status feedback. Google uses the official GIS popup button. The controller requests and refreshes the TAuth nonce before it renders that button. The GIS JavaScript callback receives the ID token.
+On initialization, the login button renders accessible provider controls with focus and status feedback. For the [compact sign-in row](#compact-sign-in), enable Google with a redirect. For a Google popup, the controller requests and refreshes the TAuth nonce before it renders the official GIS button. The GIS JavaScript callback receives the ID token.
 
 When TAuth returns HTTP 503 for nonce issuance, the controller retries up to three times with increasing delays and jitter. After the last attempt or a different error response, the control shows its sign-in error. A mounted control starts another nonce request after 30 seconds. Disconnecting the control clears scheduled recovery. The controller cancels pending requests and short retry delays when it disconnects or its auth configuration changes.
 
-This flow does not use a Google redirect URI. Apple starts validated top-level TAuth navigation. Password opens one panel with sign-in and account-creation tabs on the same controller.
-
-A Google button click emits provider intent. Authentication starts only when the Google JavaScript callback returns a credential. Other provider controls stay available if the popup returns no credential.
+A GIS button click emits provider intent. Authentication starts when the Google JavaScript callback returns a credential. Other provider controls stay available if the popup returns no credential.
 
 During credential exchange, the shared component shows a spinner inside the Google control. The accessible status announcement adds no visible text row. The control dimensions and surrounding page positions stay unchanged. Standalone controls include the animation in their injected styles without a dependency on a shared header.
 
@@ -342,6 +373,7 @@ Configure the standard appearance through static element attributes. `/config-ui
 
 | Setting | Values | Default |
 | --- | --- | --- |
+| `variant` | `stack`, `icon-row` | `stack` |
 | `button-text` | `signin_with`, `signup_with`, `continue_with`, `signin` | `signin` |
 | `button-theme` | `outline`, `filled_blue`, `filled_black` | `outline` |
 | `button-size` | `small`, `medium`, `large` | `medium` |
@@ -351,15 +383,14 @@ For a branded page, set the documented custom properties on the component or an 
 
 | Custom property | Purpose |
 | --- | --- |
+| `--mpr-auth-provider-size` | Side length of each square button in `icon-row`. Defaults to `40px`. |
 | `--mpr-login-button-inline-size` | Control width, for example `100%` inside a login panel. |
 | `--mpr-login-button-background` | Control background. |
 | `--mpr-login-button-border-color` | Control border color. |
 | `--mpr-login-button-color` | Control label color. |
 | `--mpr-login-button-hover-background` | Control hover background. |
 
-With Google enabled, the controller prepares GIS and requests a nonce before it renders the official button.
 A session probe occurs only when a restore hint exists.
-Google credential exchange starts after the popup returns a credential.
 
 A successful user-menu logout clears its owning header controller before the redirect.
 This also applies to a same-page fragment such as `#signed-out`.
@@ -467,8 +498,8 @@ If sign-in must open an authenticated route, set `sign-in-redirect-url` on `<mpr
 
 - Load auth configuration through `/config-ui.yaml` and `mpr-ui-config.js`.
 - Let the owning component call TAuth and Google Identity Services.
-- Start Google only from the official button that the owning component renders.
-- Use `startAppleSignIn()` only for an explicit Apple redirect action.
+- Start GIS sign-in from the official button that the owning component renders.
+- Start a Google or Apple redirect only after an explicit user action.
 - Use the single `auth-config` provider map on auth components.
 - Keep component presentation in documented attributes and custom properties.
 - Keep `<mpr-login-button>` child-free.
@@ -479,9 +510,7 @@ If sign-in must open an authenticated route, set `sign-in-redirect-url` on `<mpr
 ## Controller and namespace APIs
 
 The [architecture reference](../ARCHITECTURE.md#namespace) lists the public JavaScript namespace, including theme, catalog, legal-document, and selection APIs.
-The controller from `MPRUI.createAuthHeader()` exposes `startAppleSignIn()` for an explicit Apple redirect.
-Google starts through the official Google Identity Services button.
-The controller has no programmatic Google or One Tap start method.
+The controller from `MPRUI.createAuthHeader()` exposes `startRedirectProvider("google")` and `startRedirectProvider("apple")` for configured redirects. `startAppleSignIn()` starts the same Apple action. Google popup sign-in and account linking use the GIS button.
 
 `MPRUI.testing` contains test-only auth, redirect-provider, and Google Identity driver helpers.
 Application code must use the ordinary auth lifecycle.
@@ -494,8 +523,8 @@ The README records their publication status.
 1. Open the page and confirm `/config-ui.yaml` loads before the bundle.
 2. Confirm the template contains `mpr-header`, `mpr-footer`, `mpr-ui-config.js`, `mpr-ui.js`, and `/config-ui.yaml`.
 3. Confirm the page does not load `tauth.js` and contains no app-owned password fetch code.
-4. Confirm `POST /auth/nonce` runs before GIS credential exchange.
-5. Confirm `POST /auth/google` succeeds and sets the cookie.
+4. For GIS, confirm `POST /auth/nonce` runs before credential exchange.
+5. For GIS, confirm `POST /auth/google` succeeds and sets the cookie.
 6. Confirm `mpr-ui:auth:authenticated` fires and your app reacts.
 7. Confirm logout calls `/auth/logout` and `mpr-ui:auth:unauthenticated` fires.
 8. Expire the access session and keep the refresh cookie valid.
@@ -504,12 +533,12 @@ The README records their publication status.
 11. Confirm that each `variant="icon-row"` button has an accessible name.
 12. Confirm that authenticated UI waits for `mpr-ui:auth:authenticated`.
 13. With the chooser email form, confirm that credential values do not appear in events, attributes, storage, logs, or diagnostics.
-14. With `<mpr-login-button>`, confirm that one visible native sign-in control exists.
-15. If Google is enabled, confirm that GIS initialization and the nonce request occur before the official button renders.
-16. If Apple is enabled, inspect the start URL and confirm the configured TAuth origin and start path.
+14. With `<mpr-login-button>`, confirm one visible control per enabled provider.
+15. For a Google popup, confirm that GIS initialization and the nonce request occur before the official button renders.
+16. For each redirect, inspect the start URL and confirm the configured TAuth origin, tenant, and start path.
 17. Confirm `return_to` stays on the app origin.
-18. After the Apple return, confirm one session restore produces the ordinary authenticated profile event.
-19. If password auth is enabled, complete login, signup, verification, reset-start, and reset-complete through `<mpr-password-auth>`.
+18. After each redirect, confirm one session restore produces the ordinary authenticated profile event.
+19. For email navigation, check the local destination. On the form page, complete login, signup, verification, reset-start, and reset-complete through `<mpr-password-auth>`.
 20. If account management is enabled, complete change, link, unlink, and disable through `<mpr-account-panel>`.
 21. Confirm credentials and challenge tokens do not appear in attributes, events, storage, logs, diagnostics, or profiles.
 
@@ -520,9 +549,10 @@ The README records their publication status.
 | `config-ui.yaml missing auth.tauthUrl` | config omitted a required auth field | Add `tauthUrl` as a string. Use `""` for same-origin auth. |
 | `config-ui.yaml has no environment for origin X` | no environment matched `window.location.origin` | Add the current origin to exactly one environment. |
 | `config-ui.yaml has multiple environments for origin X` | the origin is duplicated | Make every origin unique across environments. |
-| Sign-in button renders but click does nothing | `/auth/nonce` or `/auth/google` is unreachable | Verify the same-origin auth proxy and path values. |
+| The GIS popup fails to sign in | `/auth/nonce` or `/auth/google` is unreachable | Verify the same-origin auth proxy and path values. |
+| An icon row reports a Google configuration error | Google uses GIS fields | Supply the Google redirect fields `startPath` and `returnTo`. |
 | Apple button reports a config error | `startPath`, `returnTo`, label, tenant, or TAuth origin is invalid | Supply the complete Apple provider object and use `current-url`, `current-origin`, or a same-origin path. |
-| Apple returns but the shell stays signed out | the TAuth callback did not issue the expected session cookie or `sessionPath` cannot restore it | Verify the TAuth callback, cookie scope, registered app origin, and configured session path. |
+| A redirect returns but the shell stays signed out | The TAuth callback did not issue the expected session cookie or `sessionPath` cannot restore it | Verify the TAuth callback, cookie scope, registered app origin, and configured session path. |
 | Shell stays signed out after page refresh | The configured session endpoint is missing or returns the wrong status | Expose the configured session path and keep TAuth cookies available to it. |
 | A protected request returns `Unauthorized` after idle time | App code used `fetch()` without shared session recovery | Use `MPRUI.authenticatedFetch()` with the mounted auth host. |
 | Header works but user menu logout fails | `mpr-user` is missing the config-applied provider map | Keep the config loader in front of the bundle and use `data-config-url`. |
