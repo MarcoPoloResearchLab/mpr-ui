@@ -32,7 +32,7 @@ PINGUIN_DEMO_API_KEY="pgn_1_${PINGUIN_DEMO_CREDENTIAL_ID}_${PINGUIN_DEMO_API_SEC
 export PINGUIN_DEMO_CREDENTIAL_ID PINGUIN_DEMO_CREDENTIAL_DIGEST PINGUIN_DEMO_API_KEY
 unset credential_material PINGUIN_DEMO_API_SECRET
 
-ENTRY_URL="$(sed -n 's/^[[:space:]]*-[[:space:]]*"\(http:\/\/[^"]*\)".*/\1/p' demo/config-ui.yaml | head -n 1)"
+ENTRY_URL="$(sed -n 's|^ *- .\(http://[a-z0-9.:]*\).*|\1|p' demo/config-ui.yaml | head -n 1)"
 
 echo ""
 echo "Starting single demo stack"
