@@ -54,7 +54,7 @@ test('production lifecycle uses the installed Gateway without a sibling checkout
     execFileSync('git', ['init', '--quiet'], { cwd: applicationRoot });
     const environment = {
       ...process.env,
-      MPRLAB_GATEWAY_EXECUTABLE: process.execPath,
+      FWD_EXECUTABLE: process.execPath,
       NODE_OPTIONS: `--require=${preloadPath}`,
       GATEWAY_CALLS: callsPath,
     };
@@ -79,7 +79,7 @@ test('production lifecycle uses the installed Gateway without a sibling checkout
 
     writeFileSync(callsPath, '');
     assert.throws(() => invoke(['publish'], {
-      ...environment, MPRLAB_GATEWAY_EXECUTABLE: resolve(fixtureRoot, 'absent-gateway'),
+      ...environment, FWD_EXECUTABLE: resolve(fixtureRoot, 'absent-gateway'),
     }), (error) => {
       assert.match(error.stderr, /Gateway runtime is unavailable/);
       return true;
