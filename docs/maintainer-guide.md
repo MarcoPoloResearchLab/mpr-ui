@@ -40,7 +40,7 @@ The sender check does not establish full demo startup or acceptance of an extern
 ## Production configuration
 
 The production manifest is [`.mprlab/deploy/resources.yml`](https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/.mprlab/deploy/resources.yml).
-It declares the Pages artifact, Git asset publication, GitHub Pages site, and jsDelivr distribution.
+It declares the Pages artifact, the CDN assets, the GitHub Pages site, and the jsDelivr distribution.
 [`Dockerfile.pages`](https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/Dockerfile.pages) creates the Pages artifact from selected public files.
 
 Supply the manifest's private inputs through the ignored `.mprlab/deploy/.env` file:
@@ -88,7 +88,8 @@ Verify the public website and its `/.mprlab-release.json` marker after deploymen
 Live provider acceptance remains separate from source CI and Pages activation.
 
 The installed runtime uses lifecycle contract `4` and publication envelope schema `4`.
-The versionless manifest uses explicit identity lists for artifacts, publications, and targets.
+The versionless manifest uses explicit identity lists for artifacts and targets.
+Each target contains its delivery input: `snapshot` for the Pages site and `assets` for the CDN distribution.
 It declares the lifecycle timeouts and polling policies.
 Its CI command sets `CI=1` and runs `make ci`.
 
