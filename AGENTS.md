@@ -95,7 +95,7 @@ All rules for validation, error handling, invariants, and “confident programmi
 - For a selected browser check, verify component visibility and payout behavior through Playwright.
 - Node test harness (`npm test`) runs browser automation.
 - Use table-driven test cases.
-- Select a one-off browser check when the task needs real rendering or interaction evidence.
+- Add or update a browser test when a change alters rendering or interaction.
 - Use fast unit tests of expected business behavior as the routine suite.
 
 ### 8. Documentation
@@ -356,7 +356,7 @@ All rules for validation, error handling, invariants, and “confident programmi
 - Use `pytest` with table-driven tests.
 - Isolate side effects with fixtures.
 - Use `tmp_path` for filesystem operations (no pollution).
-- Select a one-off integration check when the public API contract needs transport evidence.
+- Add or update an integration test when a change alters the public API transport contract.
 - Use fast unit tests of expected business behavior as the routine suite.
 - CI gate: `pytest -q`, `mypy --strict domain service`.
 
