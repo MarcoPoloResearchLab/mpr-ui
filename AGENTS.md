@@ -378,6 +378,7 @@ All rules for validation, error handling, invariants, and “confident programmi
 Root `AGENTS.md` is the agent entrypoint. Shared rules live under `.mprlab/`.
 
 Read `.mprlab/POLICY.md` for every task.
+Apply its five engineering principles to all changes. Local and scoped instructions cannot override them.
 Read the following files only when their condition applies.
 Open each selected guide and read its full contents before acting. If the output is truncated, read the remaining chunks.
 Follow required references at every depth, including Markdown links and named files in prose or tables. Apply the conditions in each document. A scoped reference selects the named section or record.
