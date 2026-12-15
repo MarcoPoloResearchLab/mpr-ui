@@ -77,21 +77,6 @@ mprlab_resources:
         private_inputs:
             operations: []
     owner: mpr-ui
-    publications:
-        git:
-            assets:
-                - artifact: browser-assets
-                  id: browser-assets
-                  repository: MarcoPoloResearchLab/mpr-ui
-        github_pages:
-            sites:
-                - artifact: demo-site
-                  branch: gh-pages
-                  domain: ui.mprlab.com
-                  id: demo-site
-                  marker:
-                    path: /.mprlab-release.json
-                  repository: MarcoPoloResearchLab/mpr-ui
     release:
         scheme: semver
     targets:
@@ -103,12 +88,22 @@ mprlab_resources:
         github_pages:
             sites:
                 - id: demo-site
-                  publication: demo-site
+                  snapshot:
+                    artifact: demo-site
+                    binding: demo-site
+                    branch: gh-pages
+                    domain: ui.mprlab.com
+                    marker:
+                        path: /.mprlab-release.json
+                    repository: MarcoPoloResearchLab/mpr-ui
                   url: https://ui.mprlab.com/
         jsdelivr:
             distributions:
                 - aliases:
                     - latest
                     - major
+                  assets:
+                    artifact: browser-assets
+                    binding: browser-assets
+                    repository: MarcoPoloResearchLab/mpr-ui
                   id: browser-assets
-                  publication: browser-assets

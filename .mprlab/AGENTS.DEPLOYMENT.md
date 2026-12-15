@@ -10,7 +10,7 @@ This cutover preserves existing provider data and the permanent state-v1 contrac
 
 - Keep the selected application manifest versionless.
 - Keep `owner`, `release`, and `lifecycle` as the required baseline fields.
-- Use the fixed `artifacts`, `publications`, and `targets` catalogs.
+- Use the three catalogs `resources`, `artifacts`, and `targets`.
 - Use explicit identity lists and ordered command lists.
 - Declare CI and execution policy in the selected manifest's `lifecycle` field.
 - Reject obsolete root collection shapes, unknown fields, and `schema_version`.
