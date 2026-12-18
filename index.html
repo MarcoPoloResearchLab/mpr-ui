@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>MPR UI</title>
+    <link rel="stylesheet" href="./demo/demo.css" />
+    <script type="module" src="./demo/demo.js"></script>
+  </head>
+  <body class="demo-site" data-demo-page="overview">
+    <header class="demo-header" data-demo-header></header>
+
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Web components for MPR Lab apps</h1>
+        <p>Reusable navigation, sign-in, and collection layouts.</p>
+      </header>
+
+      <section class="demo-panel" aria-labelledby="featured-workspace-title">
+        <header class="demo-panel-heading">
+          <div>
+            <h2 id="featured-workspace-title">Video library</h2>
+            <p class="demo-muted">Browse a playlist and inspect a video.</p>
+          </div>
+          <a class="demo-button demo-button--primary" href="./demo/entity-workspace.html">
+            Try the workspace <span aria-hidden="true">→</span>
+          </a>
+        </header>
+
+        <div class="demo-preview">
+          <section class="demo-preview-playlists" aria-label="Sample playlists">
+            <h3>Playlists</h3>
+            <ul>
+              <li class="demo-preview-selected">Launch Queue</li>
+              <li>Field Notes</li>
+            </ul>
+          </section>
+          <section class="demo-preview-list" aria-label="Sample videos">
+            <h3>Launch Queue</h3>
+            <ul>
+              <li class="demo-preview-selected">
+                <span>Studio briefing: what ships this week</span><span class="demo-preview-time">7:21</span>
+              </li>
+              <li>
+                <span>Caption walkthrough for the release slate</span><span class="demo-preview-time">4:08</span>
+              </li>
+              <li>
+                <span>Thumbnail review with title treatment options</span><span class="demo-preview-time">6:42</span>
+              </li>
+            </ul>
+          </section>
+          <section class="demo-preview-details" aria-labelledby="featured-video-title">
+            <p class="demo-muted">Video details</p>
+            <h3 id="featured-video-title">Studio briefing: what ships this week</h3>
+            <p>A slate review with caption timing and thumbnail callouts.</p>
+            <dl>
+              <div><dt class="demo-muted">Owner</dt><dd>Andrea</dd></div>
+              <div><dt class="demo-muted">Status</dt><dd class="demo-preview-ready">Ready</dd></div>
+            </dl>
+          </section>
+        </div>
+      </section>
+
+      <nav class="demo-destinations" aria-label="Other demos">
+        <a class="demo-panel demo-destination" href="./demo/components.html">
+          <strong>Components</strong><span aria-hidden="true">→</span>
+          <p class="demo-muted">Try menus, themes, settings, and content.</p>
+        </a>
+        <a class="demo-panel demo-destination" href="./demo/tauth-demo.html">
+          <strong>Authentication</strong><span aria-hidden="true">→</span>
+          <p class="demo-muted">Explore provider choices, sign-in, and account flows.</p>
+        </a>
+      </nav>
+    </main>
+
+    <footer class="demo-footer" data-demo-footer></footer>
+  </body>
+</html>
