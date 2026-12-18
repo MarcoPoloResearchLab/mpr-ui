@@ -118,6 +118,8 @@ Browser tabs share one session cookie, so another tab can replace the signed-in 
 
 After that, the next return or account action sends one request to `sessionPath` inside the Web Lock that session recovery uses. A changed `user_id` goes through the ordinary authenticated event, and HTTP 204 goes through the ordinary unauthenticated event. An account action is sent only after TAuth confirms its requester. A failed check keeps the user signed in and the account unconfirmed.
 
+A check is valid only while the user stays on the page or away from it. The controller ignores a result that arrives after the user left or returned, and a waiting account action repeats the check.
+
 Only the page with focus starts a check on its own. Each check can renew the session, and concurrent renewals from several origins would end it.
 
 TAuth sends no browser message at sign-in, and sites on other origins can share its session. For these reasons the controller reads the session instead of listening for a message.

@@ -384,6 +384,62 @@ test('a check that started before the user left does not confirm the account', a
   tab.controller.destroy();
 });
 
+for (const { label, start, move } of [
+  { label: 'the user leaves the page', start: async (tab) => { tab.leave(); await tab.comeBack(); }, move: async (tab) => { tab.leave(); } },
+  { label: 'the user returns to the page', start: async (tab) => { tab.leave(); }, move: (tab) => tab.comeBack() },
+]) {
+  for (const { sessionUser, expectedOutcome, sends } of [
+    { sessionUser: FIRST_USER, expectedOutcome: 'disabled', sends: true },
+    { sessionUser: SECOND_USER, expectedOutcome: 'mpr-ui.auth.recovery_lifecycle_changed', sends: false },
+  ]) {
+    test(`an action of the first user repeats its check for ${sessionUser.user_id} when ${label}`, async () => {
+      const tab = await openTab();
+      await start(tab);
+      const outcome = outcomeOf(tab.controller.performAccountAction('disable', {}));
+      await settle();
+      await move(tab);
+      await tab.requests[0].respond(reply(200, FIRST_USER));
+      assert.deepEqual(tab.paths(), [SESSION_PATH, SESSION_PATH]);
+      await tab.requests[1].respond(reply(200, sessionUser));
+      assert.deepEqual(tab.paths(), [SESSION_PATH, SESSION_PATH, ...(sends ? [DISABLE_PATH] : [])]);
+      if (sends) await tab.requests[2].respond(reply(204));
+      assert.equal(await outcome, expectedOutcome);
+      tab.controller.destroy();
+    });
+  }
+}
+
+for (const { label, response } of [
+  { label: 'an ended session', response: () => reply(204) },
+  { label: 'another user', response: () => reply(200, SECOND_USER) },
+  { label: 'a permanent rejection', response: () => reply(403) },
+]) {
+  test(`a check that reports ${label} after the user left changes nothing`, async () => {
+    const tab = await openTab();
+    tab.leave();
+    await tab.comeBack();
+    tab.leave();
+    await tab.requests[0].respond(response());
+    assert.deepEqual(tab.controller.state.profile, FIRST_USER);
+    assert.deepEqual(tab.events, []);
+    assert.equal(tab.storage.has(RESTORE_HINT_KEY), true);
+    tab.controller.destroy();
+  });
+}
+
+test('a repeated focus or visibility event does not repeat the check', async () => {
+  const tab = await openTab();
+  tab.leave();
+  await tab.comeBack();
+  await tab.comeBack();
+  assert.deepEqual(tab.paths(), [SESSION_PATH]);
+  await tab.requests[0].respond(reply(200, SECOND_USER));
+  await tab.comeBack();
+  assert.deepEqual(tab.paths(), [SESSION_PATH]);
+  assert.deepEqual(tab.controller.state.profile, SECOND_USER);
+  tab.controller.destroy();
+});
+
 test('a reconnection repeats a check that failed', async () => {
   const tab = await openTab();
   tab.leave();

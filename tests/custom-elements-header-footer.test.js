@@ -7556,6 +7556,34 @@ test('a failed name save keeps the edit and recovers without another edit', asyn
   assert.equal(editor.saves.length, 4);
 });
 
+test('a failed name edit does not replace a newer name of another form', async (context) => {
+  for (const { label, moveOn } of [
+    { label: 'on a profile event', moveOn() {} },
+    { label: 'after a reconnection', moveOn: (editor) => editor.reconnect() },
+    { label: 'when the panel shows another action', moveOn: (editor) => editor.panel.setAttribute('action', 'password-change') },
+    { label: 'when the user leaves the page', moveOn: (editor) => editor.leavePage() },
+  ]) {
+    await context.test(label, async (caseContext) => {
+      const editor = mountNameEditor(caseContext);
+      editor.type('Older Edit');
+      editor.pause();
+      await editor.saves[0].fail('mpr-ui.account.name_change_failed');
+      editor.signIn({ ...NAMED_ACCOUNT, display: 'Newer Name' });
+      assert.equal(editor.name(), 'Older Edit');
+      assert.equal(editor.message(), 'Couldn’t save your name. Press Enter to try again.');
+      moveOn(editor);
+      assert.deepEqual(editor.savedNames(), ['Older Edit']);
+    });
+  }
+  const editor = mountNameEditor(context);
+  editor.type('Older Edit');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.account.name_change_failed');
+  editor.signIn({ ...NAMED_ACCOUNT, display: 'Newer Name' });
+  editor.pressEnter();
+  assert.deepEqual(editor.savedNames(), ['Older Edit', 'Older Edit']);
+});
+
 test('a name that TAuth rejects is explained and is not repeated automatically', async (context) => {
   const editor = mountNameEditor(context);
   editor.type('Rejected Reader');

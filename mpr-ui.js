@@ -5791,6 +5791,9 @@
     var sessionSyncDocumentTarget = null;
     /** Follows the window events, because `hasFocus()` stays true while a frame has the focus. */
     var isWindowFocused = global.document.hasFocus();
+    var isPageVisible = !global.document.hidden;
+    /** Counts each time the user leaves this page or returns to it. */
+    var pagePeriod = 0;
     /**
      * Another tab can replace the session only after the user leaves this page.
      * The account stays confirmed until then.
@@ -5939,44 +5942,52 @@
       accountCheck = null;
     }
 
-    /** @returns {() => boolean} tells whether the current sign-in is still the same */
+    /** @returns {() => boolean} tells whether the sign-in and the page period are still the same */
     function captureAuthSignal() {
       var capturedLifecycleVersion = lifecycleVersion;
       var capturedAuthSignalVersion = authSignalVersion;
+      var capturedPagePeriod = pagePeriod;
       return function isCurrentAuthSignal() {
         return (
           !isDestroyed &&
           isCurrentLifecycleVersion(capturedLifecycleVersion) &&
-          authSignalVersion === capturedAuthSignalVersion
+          authSignalVersion === capturedAuthSignalVersion &&
+          pagePeriod === capturedPagePeriod
         );
       };
     }
 
     function isPageActive() {
-      return !global.document.hidden && isWindowFocused;
+      return isPageVisible && isWindowFocused;
     }
 
-    function handlePageLeave() {
+    /** Another tab can replace the session in each period, so an older check proves nothing. */
+    function startPagePeriod() {
+      pagePeriod += 1;
       isAccountConfirmed = false;
       accountCheck = null;
     }
 
-    function handleWindowBlur() {
-      isWindowFocused = false;
-      handlePageLeave();
-    }
-
-    function handleWindowFocus() {
-      isWindowFocused = true;
+    /** The browser can repeat an event, so only a change starts a period. */
+    function followPageActivity(isVisible, isFocused) {
+      if (isVisible !== isPageVisible || isFocused !== isWindowFocused) {
+        isPageVisible = isVisible;
+        isWindowFocused = isFocused;
+        startPagePeriod();
+      }
       checkUnconfirmedAccount();
     }
 
+    function handleWindowBlur() {
+      followPageActivity(isPageVisible, false);
+    }
+
+    function handleWindowFocus() {
+      followPageActivity(isPageVisible, true);
+    }
+
     function handlePageVisibilityChange() {
-      if (global.document.hidden) {
-        handlePageLeave();
-      } else {
-        checkUnconfirmedAccount();
-      }
+      followPageActivity(!global.document.hidden, isWindowFocused);
     }
 
     function attachAccountCheckListeners() {
@@ -6690,6 +6701,7 @@
     /**
      * Sends an account request only while the session belongs to the user who requested it.
      * A confirmed account sends without delay, so a save also leaves with a closing page.
+     * The check is repeated when the user leaves the page or returns while the request waits.
      * @param {string} path
      * @param {object|null} requestBody
      * @param {{ method: string, keepalive?: boolean }} transport
@@ -6697,13 +6709,18 @@
      * @returns {Promise<Response>}
      */
     async function sendAccountRequest(path, requestBody, transport, requester) {
-      var sessionUserId = isAccountConfirmed ? state.profile?.user_id : await checkAccount();
-      if (!isCurrentLifecycleVersion(requester.lifecycleVersion)) {
-        throw createAuthRecoveryError(
-          AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
-          "Account action belongs to an obsolete auth controller lifecycle",
-        );
-      }
+      var sessionUserId;
+      var checkedPagePeriod;
+      do {
+        checkedPagePeriod = pagePeriod;
+        sessionUserId = isAccountConfirmed ? state.profile?.user_id : await checkAccount();
+        if (!isCurrentLifecycleVersion(requester.lifecycleVersion)) {
+          throw createAuthRecoveryError(
+            AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+            "Account action belongs to an obsolete auth controller lifecycle",
+          );
+        }
+      } while (checkedPagePeriod !== pagePeriod);
       requireAccountUser(sessionUserId, requester.userId);
       return sendTAuthAction(path, requestBody, transport);
     }
@@ -7416,7 +7433,7 @@
       detachAccountCheckListeners();
       // A panel that is removed together with this controller still sends its unsaved edit.
       // After that, the controller cannot notice that the user leaves the page.
-      Promise.resolve().then(handlePageLeave);
+      Promise.resolve().then(startPagePeriod);
       setAttributeOrRemove(rootElement, "data-mpr-auth-status", null);
     }
 
@@ -18225,8 +18242,13 @@
     /** @type {AccountNameView|null} */
     var nameView = null;
     var typingPause = null;
-    /** @type {{ name: string }|null} */
+    /**
+     * Each save keeps the account name that it replaces.
+     * @type {{ name: string, replacedName: string }|null}
+     */
     var runningSave = null;
+    /** @type {{ name: string, replacedName: string }|null} */
+    var failedSave = null;
     var isDraftRejected = false;
     var isFormRenewedDuringSave = false;
     var windowObject = global.window;
@@ -18270,6 +18292,15 @@
           !isFormRenewedDuringSave);
     }
 
+    /** Another form can save a newer name after a save of this editor failed. */
+    function isFailedSaveOutdated() {
+      if (failedSave?.name !== draftName || !isAccountSignedIn()) {
+        return false;
+      }
+      var accountName = readChosenAccountName(authController.state.profile);
+      return accountName !== failedSave.replacedName && accountName !== draftName;
+    }
+
     /** Saves the edit now, also when the same edit failed before. */
     function save() {
       global.clearTimeout(typingPause);
@@ -18292,8 +18323,12 @@
         reportNameState("error", ACCOUNT_NAME_REQUIRED_ERROR_CODE);
         return;
       }
-      var currentSave = { name: draftName };
+      var currentSave = {
+        name: draftName,
+        replacedName: readChosenAccountName(authController.state.profile),
+      };
       runningSave = currentSave;
+      failedSave = null;
       isFormRenewedDuringSave = false;
       reportNameState("loading", null);
       authController
@@ -18315,14 +18350,15 @@
               savedName = null;
             }
             isDraftRejected = isPermanentFailure(errorCode) && draftName === currentSave.name;
+            failedSave = currentSave;
             finishSave(currentSave, "error", errorCode);
           },
         );
     }
 
-    /** Saves the edit now unless it is already rejected. */
+    /** Saves the edit now unless it is already rejected or older than the account name. */
     function flush() {
-      if (!isDraftRejected) {
+      if (!isDraftRejected && !isFailedSaveOutdated()) {
         save();
       }
     }
@@ -18387,6 +18423,7 @@
       edit: function edit(value) {
         draftName = value.trim();
         isDraftRejected = false;
+        failedSave = null;
         if (!runningSave) {
           setNameState("ready", null);
         }

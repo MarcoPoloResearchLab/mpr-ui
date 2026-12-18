@@ -419,7 +419,7 @@ After a failed check, the next return, connection, or account action repeats the
 
 The check requires the Web Locks API on the app origin.
 
-An account action waits for this check. A page without focus checks the session before each account action. The controller sends the action only when the session still belongs to the user who requested it. Otherwise it rejects the action with one of these codes:
+An account action waits for this check. A page without focus checks the session before each account action. If the user leaves the page or returns during the check, the action waits for a new check. The controller sends the action only when the session still belongs to the user who requested it. Otherwise it rejects the action with one of these codes:
 
 - `mpr-ui.auth.recovery_lifecycle_changed`: the session ended or belongs to a different user.
 - `mpr-ui.auth.session_recovery_failed` or `mpr-ui.auth.session_recovery_invalid_profile`: TAuth could not confirm the user.
