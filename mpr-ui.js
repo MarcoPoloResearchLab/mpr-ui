@@ -18058,8 +18058,8 @@
     }
 
     /**
-     * A session of another account fails each repeat. A sign-out during the save
-     * gives the same code, but the edit continues after the same user signs in.
+     * A session of another account fails each repeat until the user signs in again.
+     * A sign-out during the save gives the same code, but the edit continues after the sign-in.
      */
     function isPermanentFailure(errorCode) {
       return errorCode === ACCOUNT_NAME_INVALID_ERROR_CODE ||
@@ -18074,6 +18074,10 @@
       typingPause = null;
       if (runningSave || !isAccountSignedIn()) {
         return;
+      }
+      // An empty field of an account without a chosen name has nothing to save.
+      if (!draftName && !readChosenAccountName(authController.state.profile)) {
+        savedName = draftName;
       }
       if (draftName === savedName) {
         if (nameState.status === "error") {
@@ -18171,6 +18175,9 @@
       },
       detach: function detach() {
         nameView = null;
+        if (!isAccountSignedIn() && nameState.code === AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE) {
+          isDraftRejected = false;
+        }
         windowObject.removeEventListener("online", resume);
         windowObject.removeEventListener("pagehide", saveBeforeLeave);
       },

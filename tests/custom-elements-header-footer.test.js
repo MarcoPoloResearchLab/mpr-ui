@@ -7714,6 +7714,34 @@ test('a save for a session that another tab replaced is not repeated automatical
   assert.equal(editor.message(), 'Couldn’t save your name. Press Enter to try again.');
 });
 
+test('a save rejected for a changed session continues after the same user signs in again', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Returning Reader');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.auth.recovery_lifecycle_changed');
+  editor.signOut();
+  editor.signIn(NAMED_ACCOUNT);
+  assert.deepEqual(editor.savedNames(), ['Returning Reader', 'Returning Reader']);
+  await editor.saves[1].succeed();
+  assert.equal(editor.status(), 'success');
+});
+
+test('an account without a name can drop a name that was not saved', async (context) => {
+  const unnamedAccount = { ...NAMED_ACCOUNT, display: NAMED_ACCOUNT.user_email };
+  const editor = mountNameEditor(context, { profile: unnamedAccount });
+  editor.type('Dropped Reader');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.account.name_change_failed');
+  editor.type('');
+  editor.pause();
+  assert.equal(editor.status(), 'ready');
+  assert.equal(editor.error(), null);
+  editor.reconnect();
+  assert.equal(editor.saves.length, 1);
+  editor.signIn({ ...unnamedAccount, display: 'Dropped Reader' });
+  assert.equal(editor.name(), 'Dropped Reader');
+});
+
 test('a name edit after another account action replaces an older waiting edit', async (context) => {
   const editor = mountNameEditor(context);
   editor.type('Running Save');
