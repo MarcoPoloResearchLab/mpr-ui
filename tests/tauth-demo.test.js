@@ -30,6 +30,7 @@ test('F007: live tabs make each established password and account operation selec
   );
   assert.deepEqual(getOptions(signIn[1]), ['login', 'signup', 'verify-email', 'reset-start', 'reset-complete']);
   assert.deepEqual(getOptions(account[1]), [
+    'name-change',
     'password-change',
     'password-link-start',
     'password-link-verify',
@@ -41,6 +42,14 @@ test('F007: live tabs make each established password and account operation selec
   assert.match(account[1], /<mpr-account-panel\b[^>]*auth-target="#demo-auth-owner"/);
   assert.match(html, /<mpr-auth-diagnostics\b[^>]*auth-target="#demo-auth-owner"/);
   assert.doesNotMatch(html, /\bdisplay-challenge-token\b/);
+});
+
+test('every account configuration of the demo supports name editing', () => {
+  const accountPaths = settings.environments.map((environment) => environment.auth.account).filter(Boolean);
+  assert.ok(accountPaths.length > 0);
+  for (const account of accountPaths) {
+    assert.equal(account.profilePath, '/auth/account');
+  }
 });
 
 test('enabled Apple configurations return to the active Authentication URL', () => {

@@ -209,6 +209,7 @@ const AUTH_ONLY_RUNTIME_CONFIG = String.raw`environments:
         googleLinkPath: "/auth/account/google/link"
         unlinkPath: "/auth/account/unlink"
         disablePath: "/auth/account/disable"
+        profilePath: "/auth/account"
 `;
 
 /**

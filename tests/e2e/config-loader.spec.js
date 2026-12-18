@@ -154,6 +154,7 @@ test.describe('Runtime configuration presentation ownership', () => {
         googleLinkPath: '/auth/account/google/link',
         unlinkPath: '/auth/account/unlink',
         disablePath: '/auth/account/disable',
+        profilePath: '/auth/account',
       },
     });
 
@@ -320,7 +321,7 @@ test.describe('Runtime configuration presentation ownership', () => {
     await mountF007Component(page, 'mpr-password-auth', 'mode', 'signup');
     await submitF007Form(
       page,
-      { 'Your name': 'Signup Reader', Email: 'signup@example.com', Password: 'signup-password-secret' },
+      { 'Your name (optional)': 'Signup Reader', Email: 'signup@example.com', Password: 'signup-password-secret' },
       'Create account',
     );
     await mountF007Component(page, 'mpr-password-auth', 'mode', 'verify-email');

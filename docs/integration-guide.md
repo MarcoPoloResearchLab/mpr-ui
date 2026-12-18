@@ -110,6 +110,7 @@ environments:
         googleLinkPath: "/auth/account/google/link"
         unlinkPath: "/auth/account/unlink"
         disablePath: "/auth/account/disable"
+        profilePath: "/auth/account"
 ```
 
 Rules:
@@ -125,7 +126,8 @@ Rules:
 - `auth.password.invitationCompletePath` is optional. Configure it when the tenant provides an invitation recipient page. The invitation form requires it; other password flows do not.
 - `auth.password.invitationPreviewPath` enables display of a verified recipient email on the invitation form. The endpoint accepts `{ token }` and returns `{ email }` for a valid invitation.
 - `auth.password.resetEnabled` is an optional boolean. Set it to `false` to hide recovery navigation and reject reset actions. Omission and `true` enable shared recovery behavior.
-- account panels require every path in `auth.account`.
+- account panels require every path in `auth.account` except `profilePath`.
+- `auth.account.profilePath` is optional. The `name-change` account action requires it. The TAuth tenant must enable `account_management.enabled`. Loader versions without this key reject it, so add it after the page loads the new `mpr-ui-config.js`.
 - a disabled provider contains only `enabled: false`.
 - Google and Apple `returnTo` accept `current-url`, `current-origin`, or a same-origin path with an optional application query. Literal destinations for `returnTo` and `navigateTo` must omit fragments, callback parameters, and credential fields.
 - Protected apps must configure a non-empty `sessionPath` for `MPRUI.authenticatedFetch()`.
@@ -255,7 +257,7 @@ Each button is a 40 px square on a white background. The gap is at least 5 px. I
 
 Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `login`, `signup`, `verify-email`, `reset-start`, `reset-complete`, or `invitation-complete`.
 
-The `signup` form requires a name, an email address, and a password, also in the email panel of `<mpr-header>` and `<mpr-login-button>`. No configuration is necessary. In application browser tests, fill the name field before you submit the form, and expect its trimmed value in `display_name`.
+The `signup` form requires an email address and a password, also in the email panel of `<mpr-header>` and `<mpr-login-button>`. The name is optional. The form sends its trimmed value as `display_name`. No configuration is necessary. Show `<mpr-account-panel action="name-change">` on an account page to let users add or change the name later.
 
 For a reset email link, serve the tenant's configured reset page with `mode="reset-complete"` and `token-fragment-parameter="token"`. The form consumes the fragment, keeps its token in private memory, and renders the new password field. After completion, use the normal authenticated lifecycle to open the application. TAuth owns recovery policy and email delivery. Manual-code reset forms omit the fragment attribute and expose their challenge-code field.
 
@@ -282,7 +284,7 @@ Use the standard asset loading order above. TAuth directs the recipient to this 
 
 Set `locale="en"`, `locale="ru"`, or `locale="bg"` on the form for its invitation title, accept button, and field labels. A separate `<mpr-password-auth mode="login">` supplies email/password sign-in without account-creation tabs.
 
-Use `<mpr-account-panel>` for authenticated account actions. Set one explicit `action`: `password-change`, `password-link-start`, `password-link-verify`, `google-link`, `unlink`, or `disable`.
+Use `<mpr-account-panel>` for authenticated account actions. Set one explicit `action`: `name-change`, `password-change`, `password-link-start`, `password-link-verify`, `google-link`, `unlink`, or `disable`.
 
 ```html
 <mpr-account-panel

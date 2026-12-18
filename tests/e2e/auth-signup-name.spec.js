@@ -5,9 +5,9 @@ const { visitConfigLoaderFixture } = require('./support/fixturePage');
 const SIGNUP_URL = 'https://auth.fixture.test/auth/password/signup';
 const SIGNUP_PASSWORD = 'signup-name-password-secret';
 const LOCALE_COPY = Object.freeze([
-  { locale: 'en', name: 'Your name', email: 'Email', password: 'Password', submit: 'Create account', missing: 'Enter your name to create an account.' },
-  { locale: 'ru', name: 'Ваше имя', email: 'Электронная почта', password: 'Пароль', submit: 'Создать аккаунт', missing: 'Введите своё имя, чтобы создать аккаунт.' },
-  { locale: 'bg', name: 'Вашето име', email: 'Имейл', password: 'Парола', submit: 'Създаване на акаунт', missing: 'Въведете името си, за да създадете акаунт.' },
+  { locale: 'en', name: 'Your name (optional)', email: 'Email', password: 'Password', submit: 'Create account' },
+  { locale: 'ru', name: 'Ваше имя (необязательно)', email: 'Электронная почта', password: 'Пароль', submit: 'Создать аккаунт' },
+  { locale: 'bg', name: 'Вашето име (по избор)', email: 'Имейл', password: 'Парола', submit: 'Създаване на акаунт' },
 ]);
 const SURFACES = Object.freeze(['mpr-login-button', 'mpr-header', 'mpr-password-auth']);
 
@@ -67,92 +67,52 @@ async function openSignupForm(page, surface, copy) {
 
 for (const surface of SURFACES) {
   for (const copy of LOCALE_COPY) {
-    test(`${surface} requires a name before email sign-up in ${copy.locale}`, async ({ page }) => {
+    test(`${surface} requires an email and accepts an optional name in ${copy.locale}`, async ({ page }) => {
       const signupRequests = await recordSignupRequests(page);
       await visitConfigLoaderFixture(page);
       const form = await openSignupForm(page, surface, copy);
       const nameField = form.getByLabel(copy.name, { exact: true });
+      const emailField = form.getByLabel(copy.email, { exact: true });
       const passwordField = form.getByLabel(copy.password, { exact: true });
       const submitButton = form.getByRole('button', { name: copy.submit, exact: true });
 
-      await expect(nameField).toBeVisible();
-      await expect(nameField).toHaveJSProperty('required', true);
+      await expect(nameField).toHaveJSProperty('required', false);
       await expect(nameField).toHaveAttribute('autocomplete', 'name');
-      await form.getByLabel(copy.email, { exact: true }).fill('new-reader@example.test');
+      await nameField.fill('  Мария Anne O’Neil ');
       await passwordField.fill(SIGNUP_PASSWORD);
-
-      for (const missingName of ['', ' \t ']) {
-        await nameField.fill(missingName);
-        await submitButton.click();
-        await expect(nameField).toBeFocused();
-        await expect(nameField).toHaveJSProperty('validationMessage', copy.missing);
-        await expect(passwordField).toHaveValue(SIGNUP_PASSWORD);
-        await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'ready');
-      }
+      await submitButton.click();
+      await expect(emailField).toBeFocused();
+      await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'ready');
       expect(signupRequests).toEqual([]);
 
-      await nameField.fill('  Мария Anne O’Neil ');
-      await submitButton.click();
-      await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
-      expect(signupRequests).toEqual([{
+      for (const name of ['  Мария Anne O’Neil ', '', ' \t ']) {
+        await nameField.fill(name);
+        await emailField.fill('new-reader@example.test');
+        await passwordField.fill(SIGNUP_PASSWORD);
+        await submitButton.click();
+        await expect(passwordField).toHaveValue('');
+        await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
+      }
+      expect(signupRequests).toEqual(['Мария Anne O’Neil', '', ''].map((name) => ({
         email: 'new-reader@example.test',
         password: SIGNUP_PASSWORD,
-        display_name: 'Мария Anne O’Neil',
+        display_name: name,
         avatar_url: '',
-      }]);
+      })));
     });
   }
 }
-
-test('the missing-name check follows scripted values and a form reset', async ({ page }) => {
-  const copy = LOCALE_COPY[0];
-  const signupRequests = await recordSignupRequests(page);
-  await visitConfigLoaderFixture(page);
-  const form = await openSignupForm(page, 'mpr-password-auth', copy);
-  const nameField = form.getByLabel(copy.name, { exact: true });
-  const passwordField = form.getByLabel(copy.password, { exact: true });
-  const setNameWithoutInputEvent = (name) => nameField.evaluate((input, value) => {
-    /** @type {HTMLInputElement} */ (input).value = value;
-  }, name);
-  const fillCredentials = async () => {
-    await form.getByLabel(copy.email, { exact: true }).fill('scripted-reader@example.test');
-    await passwordField.fill(SIGNUP_PASSWORD);
-  };
-  const expectMissingName = async () => {
-    await passwordField.press('Enter');
-    await expect(nameField).toBeFocused();
-    await expect(nameField).toHaveJSProperty('validationMessage', copy.missing);
-    await expect(passwordField).toHaveValue(SIGNUP_PASSWORD);
-    expect(signupRequests).toEqual([]);
-  };
-
-  await fillCredentials();
-  await nameField.fill('Typed Reader');
-  await setNameWithoutInputEvent('   ');
-  await expectMissingName();
-
-  await nameField.fill('Typed Reader');
-  await form.locator('form').evaluate((element) => /** @type {HTMLFormElement} */ (element).reset());
-  await fillCredentials();
-  await expectMissingName();
-
-  await setNameWithoutInputEvent('Scripted Reader');
-  await passwordField.press('Enter');
-  await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
-  expect(signupRequests.map((request) => request['display_name'])).toEqual(['Scripted Reader']);
-});
 
 test('an open sign-up form follows a locale change and keeps the name after a failed request', async ({ page }) => {
   const [englishCopy, russianCopy] = LOCALE_COPY;
   const signupRequests = await recordSignupRequests(page);
   await visitConfigLoaderFixture(page);
   const form = await openSignupForm(page, 'mpr-password-auth', englishCopy);
-  await expect(form.getByLabel(englishCopy.name, { exact: true })).toHaveJSProperty('validationMessage', englishCopy.missing);
+  await expect(form.getByLabel(englishCopy.name, { exact: true })).toBeVisible();
   await form.evaluate((element, locale) => element.setAttribute('locale', locale), russianCopy.locale);
   const nameField = form.getByLabel(russianCopy.name, { exact: true });
   const passwordField = form.getByLabel(russianCopy.password, { exact: true });
   const submitButton = form.getByRole('button', { name: russianCopy.submit, exact: true });
-  await expect(nameField).toHaveJSProperty('validationMessage', russianCopy.missing);
 
   await page.route(SIGNUP_URL, (route) => route.abort(), { times: 1 });
   await nameField.fill('Retry Reader');
@@ -170,7 +130,7 @@ test('an open sign-up form follows a locale change and keeps the name after a fa
   expect(signupRequests.map((request) => request['display_name'])).toEqual(['Retry Reader']);
 });
 
-test('only the sign-up form asks for a name', async ({ page }) => {
+test('only the sign-up and name-change forms ask for a name', async ({ page }) => {
   await visitConfigLoaderFixture(page);
   await page.evaluate(() => {
     const owner = document.querySelector('#fixture-config-login-button');
@@ -191,7 +151,7 @@ test('only the sign-up form asks for a name', async ({ page }) => {
     return {
       ...Object.fromEntries(['signup', 'login', 'verify-email', 'reset-start', 'reset-complete']
         .map((mode) => [mode, readFieldNames('mpr-password-auth', 'mode', mode)])),
-      ...Object.fromEntries(['password-change', 'password-link-start', 'password-link-verify']
+      ...Object.fromEntries(['name-change', 'password-change', 'password-link-start', 'password-link-verify']
         .map((action) => [action, readFieldNames('mpr-account-panel', 'action', action)])),
     };
   });
@@ -201,6 +161,7 @@ test('only the sign-up form asks for a name', async ({ page }) => {
     'verify-email': ['token'],
     'reset-start': ['email'],
     'reset-complete': ['token', 'password'],
+    'name-change': ['displayName'],
     'password-change': ['currentPassword', 'newPassword'],
     'password-link-start': ['email', 'password'],
     'password-link-verify': ['token'],

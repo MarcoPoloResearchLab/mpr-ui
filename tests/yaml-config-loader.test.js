@@ -438,6 +438,32 @@ test('invitation paths are optional and validate configured navigation paths', a
   }
 });
 
+test('the account profile path is optional and validates a configured navigation path', async () => {
+  for (const profilePath of [undefined, '/auth/account', '', null, '//unsafe.example/account', 'https://unsafe.example/account']) {
+    resetEnvironment();
+    const config = createBaseConfig();
+    const auth = config.environments[0].auth;
+    auth.account = {
+      passwordChangePath: '/auth/account/password/change',
+      passwordLinkStartPath: '/auth/account/password/link/start',
+      passwordLinkVerifyPath: '/auth/account/password/link/verify',
+      googleLinkPath: '/auth/account/google/link',
+      unlinkPath: '/auth/account/unlink',
+      disablePath: '/auth/account/disable',
+    };
+    if (profilePath !== undefined) auth.account.profilePath = profilePath;
+    setupYamlEnvironment(config);
+    const namespace = loadNamespace();
+    if (profilePath === undefined || profilePath === '/auth/account') {
+      const normalized = await namespace.loadYamlConfig();
+      assert.equal(normalized.auth.account.profilePath, profilePath);
+      assert.equal(Object.hasOwn(normalized.auth.account, 'profilePath'), profilePath !== undefined);
+    } else {
+      await assert.rejects(namespace.loadYamlConfig(), /auth\.account\.profilePath/);
+    }
+  }
+});
+
 test('password recovery capability is optional and strictly boolean', async () => {
   for (const resetEnabled of [undefined, false, true, null, 'true', 0]) {
     resetEnvironment();

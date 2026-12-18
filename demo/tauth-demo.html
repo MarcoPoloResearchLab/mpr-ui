@@ -148,6 +148,7 @@
         <label class="auth-demo-control">
           Account action
           <select class="demo-select" data-auth-flow>
+            <option value="name-change">Change your name</option>
             <option value="password-change">Change password</option>
             <option value="password-link-start">Link an email sign-in</option>
             <option value="password-link-verify">Verify an email link</option>
@@ -156,7 +157,7 @@
             <option value="disable">Disable account</option>
           </select>
         </label>
-        <mpr-account-panel action="password-change" auth-target="#demo-auth-owner" unlink-recent-google-link></mpr-account-panel>
+        <mpr-account-panel action="name-change" auth-target="#demo-auth-owner" unlink-recent-google-link></mpr-account-panel>
         <p class="demo-muted auth-demo-unlink-guidance" role="status">
           Link Google on this page to make it available for removal.
         </p>
