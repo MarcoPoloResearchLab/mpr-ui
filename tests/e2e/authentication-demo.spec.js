@@ -61,6 +61,7 @@ function googleCredential(subject) {
 async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnlinkResponse } = {}) {
   let authenticated = false;
   let googleLinked = false;
+  let accountName = FIXTURE_PROFILE.display;
   /** @type {Array<{path: string, body: unknown}>} */
   const authRequests = [];
 
@@ -90,7 +91,7 @@ async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnli
     const headers = {
       'access-control-allow-origin': origin,
       'access-control-allow-credentials': 'true',
-      'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
       'access-control-allow-headers': 'content-type,x-requested-with,x-tauth-tenant',
     };
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
@@ -105,11 +106,14 @@ async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnli
         return route.fulfill({ json: { nonce: 'fixture-demo-nonce' }, headers });
       case '/auth/session':
         return authenticated
-          ? route.fulfill({ json: FIXTURE_PROFILE, headers })
+          ? route.fulfill({ json: { ...FIXTURE_PROFILE, display: accountName }, headers })
           : route.fulfill({ status: 204, headers });
       case '/auth/logout':
         authenticated = false;
         return route.fulfill({ status: 204, headers });
+      case '/auth/account':
+        accountName = request.postDataJSON().display_name;
+        return route.fulfill({ json: { ...FIXTURE_PROFILE, display: accountName, state: 'active' }, headers });
       case '/auth/account/password/change':
         return route.fulfill({ status: 400, headers, json: { message: 'Fixture rejected the password change' } });
       case '/auth/account/google/link':
@@ -279,6 +283,7 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   await visitAuthDemo(page, AUTH_URL + '?view=account&surface=standalone');
   await expect(status).toHaveText('Signed in');
   expect(authRequests.some((request) => request.path === '/auth/session')).toBe(true);
+  await flowPicker.selectOption('password-change');
   const passwordChange = page.locator('mpr-account-panel[action="password-change"]');
   await passwordChange.getByLabel('Current password', { exact: true }).fill('Synthetic-Original-1');
   await passwordChange.getByLabel('New password', { exact: true }).fill('Synthetic-Replacement-1');
@@ -321,6 +326,23 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   await flowPicker.selectOption('signup');
   await expect(page.locator('mpr-password-auth[mode="signup"]').getByRole('button', { name: 'Create account' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('the account view opens with name editing and keeps the new name after a reload', async ({ page }) => {
+  const authRequests = await stubAuthDemo(page);
+  await visitAuthDemo(page, AUTH_URL + '?view=account&surface=standalone');
+  const flowPicker = page.locator('[data-auth-flow]');
+  await expect(flowPicker).toHaveValue('name-change');
+  await signInWithEmail(page.locator('#demo-auth-owner'));
+  const panel = page.locator('mpr-account-panel[action="name-change"]');
+  const nameField = panel.getByLabel('Your name', { exact: true });
+  await expect(nameField).toHaveValue('Fixture Account');
+  await nameField.fill('Renamed Account');
+  await expect(panel.getByRole('status')).toHaveText('Saved.');
+  expect(authRequests.filter((request) => request.path === '/auth/account').map((request) => request.body))
+    .toEqual([{ display_name: 'Renamed Account' }]);
+  await page.reload();
+  await expect(nameField).toHaveValue('Renamed Account');
 });
 
 test('the account view unlinks only a successfully linked Google method in the current account', async ({ page }) => {

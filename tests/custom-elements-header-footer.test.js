@@ -168,6 +168,7 @@ function createDocumentStub() {
       element.styleSheet = null;
       element.onload = null;
       element.onerror = null;
+      element.value = '';
       return element;
     },
     createTextNode: function createTextNode(text) {
@@ -6113,7 +6114,7 @@ test('F007: password auth modes submit through the owning controller without exp
   const normalizedOptions = library.createAuthOptions(authConfig);
   const modeCases = [
     { mode: 'login', values: { email: 'login@example.com', password: 'login-secret' } },
-    { mode: 'signup', values: { email: 'signup@example.com', password: 'signup-secret' } },
+    { mode: 'signup', values: { displayName: 'Signup Reader', email: 'signup@example.com', password: 'signup-secret' } },
     { mode: 'verify-email', values: { token: 'verification-secret' } },
     { mode: 'reset-start', values: { email: 'reset@example.com' } },
     { mode: 'reset-complete', values: { token: 'reset-token-secret', password: 'reset-secret' } },
@@ -6711,7 +6712,7 @@ test('F010: challenge results never expose server-returned tokens', async () => 
 
   const signupResult = await controller.performPasswordAction(
     'signup',
-    { email: 'signup@example.com', password: 'signup-password' },
+    { displayName: 'Signup Reader', email: 'signup@example.com', password: 'signup-password' },
     { includeChallengeToken: true },
   );
   const resetResult = await controller.performPasswordAction(
@@ -7096,7 +7097,7 @@ test('password action boundaries preserve every nonempty password exactly across
   const passwordCases = [' ', '\t', '\u00a0\u2003', 'x', ' e\u0301🔐é '];
   const actionCases = [
     { method: 'performPasswordAction', action: 'login', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
-    { method: 'performPasswordAction', action: 'signup', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performPasswordAction', action: 'signup', fields: [['password', 'password']], request: { displayName: 'Exact Reader', email: 'exact@example.test' } },
     { method: 'performPasswordAction', action: 'reset-complete', fields: [['password', 'password']], request: { token: 'exact-reset-token' } },
     { method: 'performPasswordAction', action: 'invitation-complete', fields: [['password', 'password']], request: { token: 'exact-invitation-token' } },
     { method: 'performAccountAction', action: 'password-link-start', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
@@ -7130,7 +7131,7 @@ test('password action boundaries preserve every nonempty password exactly across
 test('password action boundaries reject empty or nonstring passwords and retain token and email validation', async () => {
   const actionCases = [
     { method: 'performPasswordAction', action: 'login', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
-    { method: 'performPasswordAction', action: 'signup', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'signup', request: { displayName: 'Exact Reader', email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
     { method: 'performPasswordAction', action: 'reset-complete', request: { token: 'reset-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
     { method: 'performPasswordAction', action: 'invitation-complete', request: { token: 'invitation-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
     { method: 'performAccountAction', action: 'password-link-start', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
@@ -7158,6 +7159,667 @@ test('password action boundaries reject empty or nonstring passwords and retain 
   }
   assert.deepEqual(requests, []);
   controller.destroy();
+});
+
+test('signup sends an optional trimmed name and rejects a name that is not text', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const requests = [];
+  global.fetch = async function captureSignup(url, options) {
+    requests.push({ path: new URL(String(url), 'https://auth.example.test').pathname, body: JSON.parse(options.body) });
+    return { ok: true, status: 202, json: async () => ({ status: 'accepted', expires_unix: 12345 }) };
+  };
+  const controller = library.createAuthHeader(
+    createStubNode({ supportsEvents: true, attributes: true }),
+    createPasswordAccountAuthConfig(),
+  );
+  const credentials = { email: 'signup@example.test', password: 'signup-secret' };
+  for (const displayName of [null, 0, {}]) {
+    await assert.rejects(
+      controller.performPasswordAction('signup', { ...credentials, displayName }),
+      { code: 'mpr-ui.auth.display_name_invalid' },
+    );
+  }
+  assert.deepEqual(requests, []);
+
+  const nameCases = [
+    { request: credentials, expectedName: '' },
+    { request: { ...credentials, displayName: '' }, expectedName: '' },
+    { request: { ...credentials, displayName: ' \t\u00a0' }, expectedName: '' },
+    { request: { ...credentials, displayName: ' \u00a0Мария Anne O’Neil\t' }, expectedName: 'Мария Anne O’Neil' },
+  ];
+  for (const { request } of nameCases) {
+    await controller.performPasswordAction('signup', request);
+  }
+  assert.deepEqual(requests, nameCases.map(({ expectedName }) => ({
+    path: '/auth/password/signup', body: { ...credentials, display_name: expectedName, avatar_url: '' },
+  })));
+  controller.destroy();
+});
+
+test('the sign-up form marks only the name as optional in each locale', () => {
+  for (const copy of [
+    { locale: 'en', label: 'Your name (optional)' },
+    { locale: 'ru', label: 'Ваше имя (необязательно)' },
+    { locale: 'bg', label: 'Вашето име (по избор)' },
+  ]) {
+    resetEnvironment();
+    const library = loadLibrary();
+    const PasswordAuthElement = global.customElements.get('mpr-password-auth');
+    const authConfig = createPasswordAccountAuthConfig();
+    const element = attachChildTreeApi(attachHostApi(new PasswordAuthElement(), new Map()));
+    element.ownerDocument = global.document;
+    element.__authControllerOverride = {
+      host: createStubNode({ supportsEvents: true }),
+      state: { status: 'unauthenticated', profile: null, options: library.createAuthOptions(authConfig) },
+      performPasswordAction() { throw new Error('Unexpected password action'); },
+      performAccountAction() { throw new Error('Unexpected account action'); },
+    };
+    element.setAttribute('mode', 'signup');
+    element.setAttribute('locale', copy.locale);
+    element.setAttribute('auth-config', JSON.stringify(authConfig));
+    element.connectedCallback();
+
+    const nodes = walkStubTree(element);
+    const inputs = nodes.filter((node) => node.tagName === 'INPUT');
+    const nameInput = inputs.find((node) => node.name === 'displayName');
+    const nameLabel = nodes.find((node) => node.tagName === 'LABEL' && node.children.includes(nameInput));
+    assert.equal(nameLabel.children[0].textContent, copy.label);
+    assert.equal(nameInput.autocomplete, 'name');
+    assert.deepEqual(
+      inputs.map((input) => [input.name, input.required]),
+      [['displayName', false], ['email', true], ['password', true]],
+    );
+  }
+});
+
+const NAMED_ACCOUNT = Object.freeze({ user_id: 'named-account', user_email: 'reader@example.test', display: 'Account Reader' });
+
+function createNameChangeAuthConfig() {
+  const config = createPasswordAccountAuthConfig();
+  config.account.profilePath = '/auth/account';
+  return config;
+}
+
+test('name-change sends one profile update and applies the returned name', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const requests = [];
+  global.fetch = async function captureNameChange(url, options) {
+    requests.push({ path: new URL(String(url), 'https://auth.example.test').pathname, method: options.method, keepalive: options.keepalive, body: JSON.parse(options.body) });
+    return { ok: true, status: 200, json: async () => ({ ...NAMED_ACCOUNT, display: 'Мария O’Neil', state: 'active' }) };
+  };
+  const host = createStubNode({ supportsEvents: true, attributes: true });
+  const controller = library.createAuthHeader(host, createNameChangeAuthConfig());
+  const updates = [];
+  host.addEventListener('mpr-ui:account:updated', (event) => updates.push(event.detail));
+  controller.setAuthenticatedForTesting(NAMED_ACCOUNT);
+  for (const displayName of [undefined, null, 0, '', ' \t\u00a0']) {
+    await assert.rejects(
+      controller.performAccountAction('name-change', { displayName }),
+      { code: 'mpr-ui.account.display_name_required' },
+    );
+  }
+  assert.deepEqual(requests, []);
+
+  const result = await controller.performAccountAction('name-change', { displayName: ' Мария O’Neil\t' });
+  assert.deepEqual(result, { action: 'name-change', status: 'updated' });
+  assert.deepEqual(updates, [{ action: 'name-change', status: 'updated' }]);
+  assert.deepEqual(requests, [{ path: '/auth/account', method: 'PATCH', keepalive: true, body: { display_name: 'Мария O’Neil' } }]);
+  assert.equal(controller.state.profile.display, 'Мария O’Neil');
+  controller.destroy();
+});
+
+test('name-change requires its configured profile path while other account actions do not', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const requests = [];
+  global.fetch = async function captureAccountAction(url, options) {
+    requests.push({ path: new URL(String(url), 'https://auth.example.test').pathname, method: options.method });
+    return { ok: true, status: 200, json: async () => ({ ...NAMED_ACCOUNT, state: 'active' }) };
+  };
+  const config = createPasswordAccountAuthConfig();
+  const controller = library.createAuthHeader(createStubNode({ supportsEvents: true, attributes: true }), config);
+  controller.setAuthenticatedForTesting(NAMED_ACCOUNT);
+  await assert.rejects(
+    controller.performAccountAction('name-change', { displayName: 'Reader' }),
+    { code: 'mpr-ui.auth.config_value_required', message: 'auth.account.profilePath is required to change the account name' },
+  );
+  await controller.performAccountAction('password-change', { currentPassword: 'current', newPassword: 'replacement' });
+  assert.deepEqual(requests, [{ path: '/auth/account/password/change', method: 'POST' }]);
+  controller.destroy();
+
+  const AccountPanelElement = global.customElements.get('mpr-account-panel');
+  const panel = attachChildTreeApi(attachHostApi(new AccountPanelElement(), new Map()));
+  panel.ownerDocument = global.document;
+  panel.__authControllerOverride = {
+    host: createStubNode({ supportsEvents: true }),
+    state: { status: 'authenticated', profile: NAMED_ACCOUNT, options: library.createAuthOptions(config) },
+  };
+  panel.setAttribute('action', 'name-change');
+  panel.setAttribute('auth-config', JSON.stringify(config));
+  panel.connectedCallback();
+  assert.equal(panel.getAttribute('data-mpr-account-panel-error'), 'mpr-ui.auth.config_value_required');
+
+  assert.equal(library.createAuthOptions(createNameChangeAuthConfig()).account.profilePath, '/auth/account');
+  for (const profilePath of ['', null, 'https://unsafe.example/account', '//unsafe.example/account']) {
+    const invalidConfig = createNameChangeAuthConfig();
+    invalidConfig.account.profilePath = profilePath;
+    assert.throws(() => library.createAuthOptions(invalidConfig), /auth\.account\.profilePath/);
+  }
+});
+
+test('an account action result applies only to the account that requested it', async () => {
+  const otherAccount = { user_id: 'other-account', user_email: 'other@example.test', display: 'Other Reader' };
+  const actionCases = [
+    { action: 'name-change', request: { displayName: 'First Reader' } },
+    { action: 'password-change', request: { currentPassword: 'current', newPassword: 'replacement' } },
+  ];
+  const accountCases = [
+    { label: 'another user signs in on this page', nextProfile: otherAccount, returnedProfile: NAMED_ACCOUNT },
+    { label: 'another tab replaced the session', nextProfile: NAMED_ACCOUNT, returnedProfile: otherAccount },
+  ];
+  for (const { action, request } of actionCases) {
+    for (const { label, nextProfile, returnedProfile } of accountCases) {
+      resetEnvironment();
+      const library = loadLibrary();
+      let completeRequest;
+      global.fetch = () => new Promise((resolve) => {
+        completeRequest = () => resolve({ ok: true, status: 200, json: async () => ({ ...returnedProfile, state: 'active' }) });
+      });
+      const host = createStubNode({ supportsEvents: true, attributes: true });
+      const controller = library.createAuthHeader(host, createNameChangeAuthConfig());
+      controller.setAuthenticatedForTesting(NAMED_ACCOUNT);
+      const updates = [];
+      host.addEventListener('mpr-ui:account:updated', (event) => updates.push(event.detail));
+      const pendingAction = controller.performAccountAction(action, request);
+      controller.setAuthenticatedForTesting(nextProfile);
+      completeRequest();
+      await assert.rejects(pendingAction, { code: 'mpr-ui.auth.recovery_lifecycle_changed' }, `${action}: ${label}`);
+      assert.deepEqual(controller.state.profile, nextProfile, `${action}: ${label}`);
+      assert.deepEqual(updates, []);
+      controller.destroy();
+    }
+  }
+});
+
+/**
+ * Mounts a name-change panel on a controller whose save results the test controls.
+ * @param {import('node:test').TestContext} context
+ * @param {{ profile?: object, locale?: string }} [settings]
+ */
+function mountNameEditor(context, settings = {}) {
+  resetEnvironment();
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const library = loadLibrary();
+  global.window = createWindowEventTargetStub();
+  const authConfig = createNameChangeAuthConfig();
+  const saves = [];
+  const controller = {
+    host: createStubNode({ supportsEvents: true }),
+    state: { status: 'authenticated', profile: settings.profile || NAMED_ACCOUNT, options: library.createAuthOptions(authConfig) },
+    performPasswordAction() { throw new Error('Unexpected password action'); },
+    performAccountAction(action, request) {
+      assert.equal(action, 'name-change');
+      return new Promise((resolve, reject) => {
+        saves.push({
+          name: request.displayName,
+          succeed() {
+            signIn({ ...controller.state.profile, display: request.displayName });
+            resolve({ action, status: 'updated' });
+            return flushMicrotasks();
+          },
+          fail(code) {
+            reject(Object.assign(new Error('Save failed'), { code }));
+            return flushMicrotasks();
+          },
+        });
+      });
+    },
+  };
+  function signIn(profile) {
+    controller.state.status = 'authenticated';
+    controller.state.profile = profile;
+    controller.host.dispatchEvent({ type: 'mpr-ui:auth:authenticated', detail: { profile } });
+  }
+  function signOut() {
+    controller.state.status = 'unauthenticated';
+    controller.state.profile = null;
+    controller.host.dispatchEvent({ type: 'mpr-ui:auth:unauthenticated', detail: { profile: null } });
+  }
+  const AccountPanelElement = global.customElements.get('mpr-account-panel');
+  const panel = attachChildTreeApi(attachHostApi(new AccountPanelElement(), new Map()));
+  panel.ownerDocument = global.document;
+  panel.__authControllerOverride = controller;
+  panel.setAttribute('action', 'name-change');
+  if (settings.locale) panel.setAttribute('locale', settings.locale);
+  panel.setAttribute('auth-config', JSON.stringify(authConfig));
+  panel.connectedCallback();
+  const findNode = (tagName) => walkStubTree(panel).find((node) => node.tagName === tagName);
+  return {
+    panel,
+    saves,
+    signIn,
+    signOut,
+    findNode,
+    leavePage: () => global.window.dispatchEvent({ type: 'pagehide' }),
+    reconnect: () => global.window.dispatchEvent({ type: 'online' }),
+    type(name) {
+      const input = findNode('INPUT');
+      input.value = name;
+      input.dispatchEvent({ type: 'input' });
+    },
+    commit: () => findNode('INPUT').dispatchEvent({ type: 'change' }),
+    pressEnter: () => findNode('FORM').dispatchEvent({ type: 'submit', preventDefault() {} }),
+    pause: () => context.mock.timers.tick(1000),
+    name: () => findNode('INPUT').value,
+    message: () => walkStubTree(panel).find((node) => node.className === 'mpr-auth-form__status').textContent,
+    status: () => panel.getAttribute('data-mpr-account-panel-status'),
+    error: () => panel.getAttribute('data-mpr-account-panel-error'),
+    savedNames: () => saves.map((save) => save.name),
+    events: () => panel.__dispatchedEvents.map(({ type, detail }) => ({ type, detail })),
+  };
+}
+
+async function flushMicrotasks() {
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+}
+
+test('the name editor saves after a typing pause without a save button', async (context) => {
+  for (const copy of [
+    { locale: 'en', title: 'Change your name', label: 'Your name', ready: 'Changes are saved automatically.', saving: 'Saving…', saved: 'Saved.' },
+    { locale: 'ru', title: 'Изменение имени', label: 'Ваше имя', ready: 'Изменения сохраняются автоматически.', saving: 'Сохраняем…', saved: 'Сохранено.' },
+    { locale: 'bg', title: 'Промяна на името', label: 'Вашето име', ready: 'Промените се запазват автоматично.', saving: 'Запазване…', saved: 'Запазено.' },
+  ]) {
+    await context.test(copy.locale, async (localeContext) => {
+      const editor = mountNameEditor(localeContext, { locale: copy.locale });
+      assert.equal(editor.findNode('H2').textContent, copy.title);
+      assert.equal(editor.findNode('LABEL').children[0].textContent, copy.label);
+      assert.equal(editor.findNode('BUTTON'), undefined);
+      assert.equal(editor.name(), 'Account Reader');
+      assert.equal(editor.message(), copy.ready);
+
+      editor.type('M');
+      editor.type(' Maria ');
+      assert.deepEqual(editor.savedNames(), []);
+      editor.pause();
+      assert.deepEqual(editor.savedNames(), ['Maria']);
+      assert.equal(editor.status(), 'loading');
+      assert.equal(editor.message(), copy.saving);
+      assert.equal(editor.findNode('INPUT').disabled, false);
+
+      await editor.saves[0].succeed();
+      assert.equal(editor.status(), 'success');
+      assert.equal(editor.message(), copy.saved);
+      assert.equal(editor.name(), ' Maria ');
+      editor.commit();
+      editor.pause();
+      assert.deepEqual(editor.savedNames(), ['Maria']);
+      assert.deepEqual(editor.events(), [
+        { type: 'mpr-ui:account-panel:submit', detail: { action: 'name-change' } },
+        { type: 'mpr-ui:account-panel:status', detail: { action: 'name-change', status: 'success' } },
+      ]);
+    });
+  }
+});
+
+test('the name editor saves at once when the user leaves the field or presses Enter', (context) => {
+  const editor = mountNameEditor(context);
+  editor.commit();
+  editor.pressEnter();
+  assert.deepEqual(editor.savedNames(), []);
+  editor.type('Left Reader');
+  editor.commit();
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['Left Reader']);
+
+  context.mock.timers.reset();
+  const enterEditor = mountNameEditor(context);
+  enterEditor.type('Entered Reader');
+  enterEditor.pressEnter();
+  enterEditor.pause();
+  assert.deepEqual(enterEditor.savedNames(), ['Entered Reader']);
+});
+
+test('an account without a chosen name starts with an empty field and explains an empty edit', async (context) => {
+  const editor = mountNameEditor(context, { profile: { ...NAMED_ACCOUNT, display: NAMED_ACCOUNT.user_email } });
+  assert.equal(editor.name(), '');
+  editor.commit();
+  editor.pressEnter();
+  assert.equal(editor.status(), 'ready');
+
+  editor.type('Chosen Reader');
+  editor.pause();
+  await editor.saves[0].succeed();
+  editor.type('  ');
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['Chosen Reader']);
+  assert.equal(editor.status(), 'error');
+  assert.equal(editor.error(), 'mpr-ui.account.display_name_required');
+  assert.equal(editor.message(), 'Enter a name of 1 to 200 characters.');
+  editor.type('Chosen Reader');
+  editor.pause();
+  assert.equal(editor.status(), 'ready');
+  assert.equal(editor.error(), null);
+  assert.deepEqual(editor.savedNames(), ['Chosen Reader']);
+});
+
+test('the name editor keeps one save in flight and then saves the newest edit', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('First');
+  editor.pause();
+  editor.type('Second');
+  editor.pause();
+  editor.type('Third');
+  editor.commit();
+  assert.deepEqual(editor.savedNames(), ['First']);
+  await editor.saves[0].succeed();
+  assert.equal(editor.name(), 'Third');
+  assert.deepEqual(editor.savedNames(), ['First', 'Third']);
+  assert.equal(editor.status(), 'loading');
+
+  editor.type('Fourth');
+  await editor.saves[1].fail('mpr-ui.account.name_change_failed');
+  assert.deepEqual(editor.savedNames(), ['First', 'Third'], 'the open typing pause still owns the next save');
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['First', 'Third', 'Fourth']);
+});
+
+test('a failed name save keeps the edit and recovers without another edit', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Retry Reader');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.account.name_change_failed');
+  assert.equal(editor.name(), 'Retry Reader');
+  assert.equal(editor.error(), 'mpr-ui.account.name_change_failed');
+  assert.equal(editor.message(), 'Couldn’t save your name. Press Enter to try again.');
+  editor.pressEnter();
+  await editor.saves[1].fail('mpr-ui.account.name_change_failed');
+  editor.reconnect();
+  await editor.saves[2].fail('mpr-ui.account.name_change_failed');
+  editor.signOut();
+  assert.equal(editor.status(), 'unauthenticated');
+  editor.reconnect();
+  assert.equal(editor.saves.length, 3);
+  editor.signIn(NAMED_ACCOUNT);
+  assert.equal(editor.name(), 'Retry Reader');
+  await editor.saves[3].succeed();
+  assert.deepEqual(editor.savedNames(), ['Retry Reader', 'Retry Reader', 'Retry Reader', 'Retry Reader']);
+  assert.equal(editor.status(), 'success');
+  editor.reconnect();
+  assert.equal(editor.saves.length, 4);
+});
+
+test('a name that TAuth rejects is explained and is not repeated automatically', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Rejected Reader');
+  editor.pause();
+  await editor.saves[0].fail('invalid_display_name');
+  assert.equal(editor.message(), 'Enter a name of 1 to 200 characters.');
+  assert.equal(editor.error(), 'invalid_display_name');
+  editor.reconnect();
+  editor.signIn({ ...NAMED_ACCOUNT, expires: '2100-01-01T00:00:00Z' });
+  assert.equal(editor.saves.length, 1);
+  assert.equal(editor.name(), 'Rejected Reader');
+});
+
+test('a name restored during a failed save ends as the account name', async (context) => {
+  for (const { code, savedNames } of [
+    { code: 'mpr-ui.account.name_change_failed', savedNames: ['Uncertain Reader', NAMED_ACCOUNT.display] },
+    { code: 'invalid_display_name', savedNames: ['Uncertain Reader'] },
+  ]) {
+    await context.test(code, async (codeContext) => {
+      const editor = mountNameEditor(codeContext);
+      editor.type('Uncertain Reader');
+      editor.pause();
+      editor.type(NAMED_ACCOUNT.display);
+      editor.pause();
+      await editor.saves[0].fail(code);
+      assert.deepEqual(editor.savedNames(), savedNames);
+      if (editor.saves[1]) await editor.saves[1].succeed();
+      assert.equal(editor.error(), null);
+      assert.equal(editor.name(), NAMED_ACCOUNT.display);
+    });
+  }
+});
+
+test('a profile update refreshes an unedited name and keeps an edited one', (context) => {
+  const editor = mountNameEditor(context);
+  editor.signIn({ ...NAMED_ACCOUNT, display: 'Updated Elsewhere' });
+  assert.equal(editor.name(), 'Updated Elsewhere');
+  editor.type('Local Edit');
+  editor.signIn({ ...NAMED_ACCOUNT, display: 'Updated Again' });
+  assert.equal(editor.name(), 'Local Edit');
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['Local Edit']);
+});
+
+test('a name that another form changed can be changed back', (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Local Edit');
+  editor.signIn({ ...NAMED_ACCOUNT, display: 'Updated Elsewhere' });
+  editor.type(NAMED_ACCOUNT.display);
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), [NAMED_ACCOUNT.display]);
+});
+
+test('a name edit never reaches another account', async (context) => {
+  const otherAccount = { user_id: 'other-account', user_email: 'other@example.test', display: 'Other Reader' };
+  const editor = mountNameEditor(context);
+  editor.type('First Account Edit');
+  editor.signIn(otherAccount);
+  assert.equal(editor.name(), 'Other Reader');
+  editor.pause();
+  editor.reconnect();
+  assert.deepEqual(editor.savedNames(), []);
+
+  editor.type('Second Account Edit');
+  editor.pause();
+  editor.type('Second Account Newer Edit');
+  editor.signIn(NAMED_ACCOUNT);
+  await editor.saves[0].fail('mpr-ui.auth.recovery_lifecycle_changed');
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['Second Account Edit']);
+  assert.equal(editor.name(), 'Account Reader');
+  assert.equal(editor.status(), 'ready');
+});
+
+test('a pending name edit survives a form update and is saved when the panel is removed', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Kept Reader');
+  editor.panel.setAttribute('locale', 'ru');
+  assert.equal(editor.name(), 'Kept Reader');
+  editor.pause();
+  editor.panel.setAttribute('locale', 'en');
+  assert.equal(editor.status(), 'loading');
+  assert.equal(editor.message(), 'Saving…');
+  await editor.saves[0].succeed();
+  assert.equal(editor.message(), 'Saved.');
+
+  editor.type('Removed Reader');
+  editor.panel.disconnectedCallback();
+  assert.deepEqual(editor.savedNames(), ['Kept Reader', 'Removed Reader']);
+  const eventCount = editor.events().length;
+  await editor.saves[1].fail('mpr-ui.account.name_change_failed');
+  editor.reconnect();
+  editor.pause();
+  assert.equal(editor.saves.length, 2);
+  assert.equal(editor.events().length, eventCount);
+});
+
+test('a pending name edit is saved when the user leaves the page', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.leavePage();
+  assert.deepEqual(editor.savedNames(), []);
+  editor.type('Closing Reader');
+  editor.leavePage();
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['Closing Reader']);
+  await editor.saves[0].succeed();
+  editor.type('');
+  editor.leavePage();
+  editor.leavePage();
+  assert.deepEqual(editor.savedNames(), ['Closing Reader']);
+  assert.equal(editor.events().filter(({ detail }) => detail.status === 'error').length, 1);
+});
+
+test('leaving the page sends the newest edit while another save runs', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Running Save');
+  editor.pause();
+  editor.leavePage();
+  assert.deepEqual(editor.savedNames(), ['Running Save']);
+  editor.type('Newest Edit');
+  editor.leavePage();
+  assert.deepEqual(editor.savedNames(), ['Running Save', 'Newest Edit']);
+  await editor.saves[0].fail('mpr-ui.account.name_change_failed');
+  assert.equal(editor.status(), 'loading');
+  assert.equal(editor.error(), null);
+  await editor.saves[1].succeed();
+  assert.equal(editor.status(), 'success');
+  assert.equal(editor.name(), 'Newest Edit');
+  assert.equal(editor.saves.length, 2);
+});
+
+test('a save that a sign-out interrupts continues after the same user signs in', async (context) => {
+  for (const { label, code, signsInFirst } of [
+    { label: 'the save ends before the sign-in', code: 'mpr-ui.auth.recovery_lifecycle_changed', signsInFirst: false },
+    { label: 'the save ends after the sign-in', code: 'mpr-ui.auth.recovery_lifecycle_changed', signsInFirst: true },
+    { label: 'the save fails after the sign-in', code: 'mpr-ui.account.name_change_failed', signsInFirst: true },
+  ]) {
+    await context.test(label, async (caseContext) => {
+      const editor = mountNameEditor(caseContext);
+      editor.type('Interrupted Reader');
+      editor.pause();
+      editor.signOut();
+      if (signsInFirst) editor.signIn(NAMED_ACCOUNT);
+      await editor.saves[0].fail(code);
+      if (!signsInFirst) editor.signIn(NAMED_ACCOUNT);
+      assert.deepEqual(editor.savedNames(), ['Interrupted Reader', 'Interrupted Reader']);
+      await editor.saves[1].succeed();
+      assert.equal(editor.status(), 'success');
+      assert.equal(editor.name(), 'Interrupted Reader');
+    });
+  }
+});
+
+test('a save for a session that another tab replaced is not repeated automatically', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Other Tab Reader');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.auth.recovery_lifecycle_changed');
+  editor.reconnect();
+  editor.leavePage();
+  assert.equal(editor.saves.length, 1);
+  assert.equal(editor.message(), 'Couldn’t save your name. Press Enter to try again.');
+});
+
+test('a save rejected for a changed session continues after the same user signs in again', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Returning Reader');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.auth.recovery_lifecycle_changed');
+  editor.signOut();
+  editor.signIn(NAMED_ACCOUNT);
+  assert.deepEqual(editor.savedNames(), ['Returning Reader', 'Returning Reader']);
+  await editor.saves[1].succeed();
+  assert.equal(editor.status(), 'success');
+});
+
+test('an account without a name can drop a name that was not saved', async (context) => {
+  const unnamedAccount = { ...NAMED_ACCOUNT, display: NAMED_ACCOUNT.user_email };
+  const editor = mountNameEditor(context, { profile: unnamedAccount });
+  editor.type('Dropped Reader');
+  editor.pause();
+  await editor.saves[0].fail('mpr-ui.account.name_change_failed');
+  editor.type('');
+  editor.pause();
+  assert.equal(editor.status(), 'ready');
+  assert.equal(editor.error(), null);
+  editor.reconnect();
+  assert.equal(editor.saves.length, 1);
+  editor.signIn({ ...unnamedAccount, display: 'Dropped Reader' });
+  assert.equal(editor.name(), 'Dropped Reader');
+});
+
+test('a name edit after another account action replaces an older waiting edit', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Running Save');
+  editor.pause();
+  editor.type('Waiting Edit');
+  editor.panel.setAttribute('action', 'password-change');
+  editor.panel.setAttribute('action', 'name-change');
+  assert.equal(editor.name(), 'Waiting Edit');
+  editor.type('Newest Edit');
+  editor.pause();
+  assert.deepEqual(editor.savedNames(), ['Running Save']);
+  await editor.saves[0].succeed();
+  await editor.saves[1].succeed();
+  assert.deepEqual(editor.savedNames(), ['Running Save', 'Newest Edit']);
+  assert.equal(editor.name(), 'Newest Edit');
+});
+
+test('a removed panel saves its newest edit after the running save ends', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Running Save');
+  editor.pause();
+  editor.type('Newest Edit');
+  editor.panel.disconnectedCallback();
+  assert.deepEqual(editor.savedNames(), ['Running Save']);
+  await editor.saves[0].succeed();
+  assert.deepEqual(editor.savedNames(), ['Running Save', 'Newest Edit']);
+  await editor.saves[1].succeed();
+  assert.equal(editor.saves.length, 2);
+});
+
+test('a save failure without a service code keeps a stable panel error', async (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Unreachable Reader');
+  editor.pause();
+  await editor.saves[0].fail(undefined);
+  assert.equal(editor.error(), 'mpr-ui.account_panel.action_failed');
+});
+
+test('a different account action saves the pending name and then shows its own form', (context) => {
+  const editor = mountNameEditor(context);
+  editor.type('Switched Reader');
+  editor.panel.setAttribute('action', 'password-change');
+  assert.deepEqual(editor.savedNames(), ['Switched Reader']);
+  assert.deepEqual(
+    walkStubTree(editor.panel).filter((node) => node.tagName === 'INPUT').map((input) => input.name),
+    ['currentPassword', 'newPassword'],
+  );
+});
+
+test('a profile update for the same account keeps the input of every account form', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const authConfig = createNameChangeAuthConfig();
+  const host = createStubNode({ supportsEvents: true });
+  const AccountPanelElement = global.customElements.get('mpr-account-panel');
+  const panel = attachChildTreeApi(attachHostApi(new AccountPanelElement(), new Map()));
+  panel.ownerDocument = global.document;
+  panel.__authControllerOverride = {
+    host,
+    state: { status: 'authenticated', profile: NAMED_ACCOUNT, options: library.createAuthOptions(authConfig) },
+  };
+  panel.setAttribute('action', 'password-change');
+  panel.setAttribute('auth-config', JSON.stringify(authConfig));
+  panel.connectedCallback();
+  const currentPassword = () => walkStubTree(panel).find((node) => node.name === 'currentPassword');
+  currentPassword().value = 'typed-current-password';
+  const signIn = (profile) => host.dispatchEvent({ type: 'mpr-ui:auth:authenticated', detail: { profile } });
+  signIn({ ...NAMED_ACCOUNT, display: 'Renamed Reader' });
+  assert.equal(currentPassword().value, 'typed-current-password');
+  signIn({ ...NAMED_ACCOUNT, user_id: 'other-account' });
+  assert.equal(currentPassword().value, '');
+});
+
+test('a disabled name editor shows the name without accepting input', (context) => {
+  const editor = mountNameEditor(context);
+  editor.panel.setAttribute('disabled', '');
+  assert.equal(editor.findNode('INPUT').disabled, true);
+  assert.equal(editor.name(), 'Account Reader');
 });
 
 test('password policy violations preserve their typed code and user-facing service message only', async () => {

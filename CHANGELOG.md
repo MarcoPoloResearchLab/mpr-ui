@@ -6,6 +6,8 @@
 ## [Unreleased]
 
 ### Features ✨
+- Added an optional name field to the email sign-up form on every auth surface, in English, Russian, and Bulgarian. The request carries the trimmed name as `display_name`. Applications need no configuration.
+- Added `<mpr-account-panel action="name-change">`. Signed-in users add or change their account name, and the panel saves it automatically. The action requires the new optional `auth.account.profilePath`.
 - Added the shared `theme-control` DSL for standalone and footer controls.
 - Required two named switch choices and four named quadrant choices.
 - Added explicit mode order for cycle controls.
@@ -30,6 +32,8 @@
 - Updated Playwright to `1.61.1` and made the Node tooling module type explicit. Node 26 checks ran without loader warnings.
 
 ### Bug Fixes 🐛
+- Rejected an account action result that belongs to a different account than the one that requested it.
+- Kept the typed input of account forms when the profile of the same account changes.
 - Updated lifecycle wrappers to use the public Gateway commands.
 - Rejected invalid `locale` values through the auth owner error events.
 - Updated forms after an ancestor `locale` change and removed their previous secrets.
@@ -54,6 +58,7 @@
 - Rejected credential callbacks that are missing an attempt nonce and surface nonce/GIS preparation failures through auth and header error events.
 
 ### Testing 🧪
+- Added unit and browser coverage for the optional sign-up name in each surface and locale, and for account name editing.
 - Replaced the `make ci` GitHub Actions workflow with the `Unit tests` workflow. It runs `make test` on a GitHub-hosted runner for every pull request and every push to `master`. `make ci` stays the final local gate.
 - Added browser acceptance for the owned email panel, account-creation request, mode changes, and compact viewport containment.
 - Added browser coverage for dropdown placement, section modes, focus return, closure behavior, events, and footer composition.

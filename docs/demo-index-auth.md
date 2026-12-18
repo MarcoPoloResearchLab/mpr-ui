@@ -129,6 +129,7 @@ The full fixture exposes these same-origin routes:
 - `POST /auth/account/google/link`
 - `POST /auth/account/unlink`
 - `POST /auth/account/disable`
+- `PATCH /auth/account`
 
 gHTTP forwards `/auth/*` to TAuth so the browser stays on the frontend origin.
 
@@ -163,6 +164,7 @@ auth:
     googleLinkPath: "/auth/account/google/link"
     unlinkPath: "/auth/account/unlink"
     disablePath: "/auth/account/disable"
+    profilePath: "/auth/account"
 ```
 
 ## Apple demonstration boundary
@@ -188,8 +190,9 @@ The Sign-in view demonstrates five `<mpr-password-auth>` modes:
 - `reset-start`
 - `reset-complete`
 
-It also shows all six `<mpr-account-panel>` actions:
+It also shows all seven `<mpr-account-panel>` actions:
 
+- `name-change`
 - `password-change`
 - `password-link-start`
 - `password-link-verify`

@@ -37,6 +37,7 @@ environments:
         googleLinkPath: "/auth/account/google/link"
         unlinkPath: "/auth/account/unlink"
         disablePath: "/auth/account/disable"
+        profilePath: "/auth/account"
   # Local development with gHTTP serving the repository root over HTTP.
   - description: "Local TAuth demo"
     origins:
@@ -72,3 +73,4 @@ environments:
         googleLinkPath: "/auth/account/google/link"
         unlinkPath: "/auth/account/unlink"
         disablePath: "/auth/account/disable"
+        profilePath: "/auth/account"

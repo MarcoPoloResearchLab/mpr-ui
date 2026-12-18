@@ -32,7 +32,7 @@ Serve `/config-ui.yaml`. Render `<mpr-header data-config-url="/config-ui.yaml">`
 - `providers.apple`: Explicit Apple provider object. Enabled Apple requires `startPath`, `returnTo`, and an Apple-approved `label`.
 - `providers.password` enables the inline form with `auth.password` or opens a local page with `navigateTo`. Use one option per configuration.
 - `password`: Explicit login, signup, email verification, reset-start, and reset-complete paths, with optional `invitationCompletePath` for tenant account invitations and boolean `resetEnabled` for password recovery.
-- `account`: Explicit password-change, password-link, Google-link, unlink, and disable paths.
+- `account`: Explicit password-change, password-link, Google-link, unlink, and disable paths, with optional `profilePath` for account name changes.
 
 All three provider keys are required. A disabled provider contains only `{ "enabled": false }`. `returnTo` accepts `current-url`, `current-origin`, or a same-origin path. The config edge rejects unsafe targets, unknown fields, and incomplete provider settings.
 
@@ -128,7 +128,12 @@ Required attributes:
 - `auth-config`: Applied by `mpr-ui-config.js`.
 - `auth-target`: Selector for the owning `<mpr-header>` or `<mpr-login-button>` when the form is not nested inside that auth surface.
 
-Optional `disabled` prevents input and submission. For `verify-email`, `reset-complete`, and `invitation-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain email values, passwords, or challenge tokens.
+Optional `disabled` prevents input and submission. For `verify-email`, `reset-complete`, and `invitation-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain names, email values, passwords, or challenge tokens.
+
+The `signup` form asks for a name, an email address, and a password. The email address and the password are required. The name is optional, and its label says so.
+The form sends the name without outer whitespace to TAuth as `display_name`. Without a name, TAuth uses the email address as the account name.
+Use the `name-change` action of `<mpr-account-panel>` to let users add or change the name later.
+The `password-link-start` form of `<mpr-account-panel>` does not ask for a name. TAuth keeps the existing account name.
 
 Set `hide-password-reset` on a standalone `mode="login"` form when the tenant offers password sign-in without password recovery.
 Set `auth.password.resetEnabled: false` to disable password recovery across the owning controller and its forms. The value must be a boolean. When omitted or `true`, the shared recovery actions remain available.
@@ -176,9 +181,21 @@ The tenant owns the HTTPS recipient route. TAuth appends `#token=<opaque>` to it
 
 Required attributes:
 
-- `action`: `password-change`, `password-link-start`, `password-link-verify`, `google-link`, `unlink`, or `disable`.
+- `action`: `name-change`, `password-change`, `password-link-start`, `password-link-verify`, `google-link`, `unlink`, or `disable`.
 - `auth-config`: Applied by `mpr-ui-config.js`.
 - `auth-target`: Selector for the owning auth surface when the panel is not nested inside it.
+
+The `name-change` action shows the account name in one text field. The field is empty when the account name is the account email.
+It requires `auth.account.profilePath`. The panel saves the name after a typing pause, when the user leaves the field, and when the user presses Enter. It has no save button.
+The form shows its saving, saved, and failure states. One request runs at a time, and a newer edit is saved after it.
+A failed save keeps the edit. The panel saves it again on Enter, after the browser reconnects, or after the same user signs in again.
+TAuth accepts names of 1 to 200 characters. The panel reports `mpr-ui.account.display_name_required` for an empty name and `invalid_display_name` for a name that TAuth rejects.
+The panel also sends an unsaved name when it is removed or when the user navigates to another page. On navigation, it sends the name even if another save is running. A removed panel emits no status events.
+Each saved name updates the shared profile, so the owning auth host emits `mpr-ui:auth:authenticated` again for the same `user_id`. Compare `user_id` before you load account data on that event.
+
+```html
+<mpr-account-panel action="name-change" auth-target="#site-header"></mpr-account-panel>
+```
 
 The `unlink` action normally takes an `identities` JSON array. Each entry has an
 exact `provider`, `providerId`, and user-facing `label`. The panel renders these
@@ -188,7 +205,7 @@ TAuth integration.
 
 To remove the Google method linked through the same controller during the current page visit, set `unlink-recent-google-link` on the panel before linking. TAuth must accept the link before the method appears in the unlink form. The subject stays in controller memory and the panel uses it only for the unlink request. Use this attribute in place of `identities`. The unlink panel reports `empty` before a link is confirmed or after the method is removed.
 
-The panel emits `mpr-ui:account-panel:submit` and `mpr-ui:account-panel:status`. The owning auth host emits `mpr-ui:account:updated`, `mpr-ui:account:challenge-issued`, or `mpr-ui:account:disabled` after a successful action. Account disable also clears the shared profile and emits the unauthenticated lifecycle.
+The panel emits `mpr-ui:account-panel:submit` and `mpr-ui:account-panel:status`. Event details never contain the account name. The owning auth host emits `mpr-ui:account:updated`, `mpr-ui:account:challenge-issued`, or `mpr-ui:account:disabled` after a successful action. Account disable also clears the shared profile and emits the unauthenticated lifecycle.
 
 Each account action requires a current session. When TAuth rejects an expired session with an empty HTTP 401 response, the controller renews the session through `sessionPath` and repeats the action once for the same user. Set `sessionPath` to an endpoint that renews a session, such as `/auth/session`. When the session cannot be renewed, the panel shows its signed-out message.
 

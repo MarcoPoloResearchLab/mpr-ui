@@ -62,6 +62,7 @@
     "unlinkPath",
     "disablePath",
   ]);
+  var AUTH_CONFIG_ACCOUNT_OPTIONAL_KEYS = Object.freeze(["profilePath"]);
   var APPLE_PROVIDER_LABELS = Object.freeze([
     "Sign in with Apple",
     "Sign up with Apple",
@@ -173,7 +174,15 @@
     "reset-complete",
     INVITATION_COMPLETE_MODE,
   ]);
+  var ACCOUNT_NAME_CHANGE_ACTION = "name-change";
+  var ACCOUNT_PROFILE_PATH_REQUIRED_MESSAGE =
+    "auth.account.profilePath is required to change the account name";
+  var ACCOUNT_NAME_REQUIRED_ERROR_CODE = "mpr-ui.account.display_name_required";
+  var ACCOUNT_NAME_INVALID_ERROR_CODE = "invalid_display_name";
+  var ACCOUNT_ACTION_FAILED_ERROR_CODE = "mpr-ui.account_panel.action_failed";
+  var ACCOUNT_NAME_TYPING_PAUSE_MS = 800;
   var ACCOUNT_PANEL_ACTIONS = Object.freeze([
+    ACCOUNT_NAME_CHANGE_ACTION,
     "password-change",
     "password-link-start",
     "password-link-verify",
@@ -188,6 +197,8 @@
   ]);
   var AUTH_FORM_LABELS = Object.freeze({
     emailProvider: "Continue with email",
+    displayName: "Your name",
+    displayNameOptional: "Your name (optional)",
     email: "Email",
     password: "Password",
     token: "Challenge token",
@@ -224,6 +235,12 @@
     hidePassword: "Hide password",
     showPasswordConfirmation: "Show password confirmation",
     hidePasswordConfirmation: "Hide password confirmation",
+    nameChangeTitle: "Change your name",
+    nameReady: "Changes are saved automatically.",
+    nameSaving: "Saving…",
+    nameSaved: "Saved.",
+    nameInvalid: "Enter a name of 1 to 200 characters.",
+    nameFailure: "Couldn’t save your name. Press Enter to try again.",
     passwordChangeTitle: "Change password",
     passwordChangeSubmit: "Change password",
     passwordLinkStartTitle: "Add email sign-in",
@@ -247,6 +264,8 @@
   var AUTH_FORM_COPY = Object.freeze({
     en: AUTH_FORM_LABELS,
     ru: Object.freeze({
+      "displayName": "Ваше имя",
+      "displayNameOptional": "Ваше имя (необязательно)",
       "email": "Электронная почта",
       "password": "Пароль",
       "token": "Код подтверждения",
@@ -283,6 +302,12 @@
       "hidePassword": "Скрыть пароль",
       "showPasswordConfirmation": "Показать подтверждение пароля",
       "hidePasswordConfirmation": "Скрыть подтверждение пароля",
+      "nameChangeTitle": "Изменение имени",
+      "nameReady": "Изменения сохраняются автоматически.",
+      "nameSaving": "Сохраняем…",
+      "nameSaved": "Сохранено.",
+      "nameInvalid": "Введите имя длиной от 1 до 200 символов.",
+      "nameFailure": "Не удалось сохранить имя. Нажмите Enter, чтобы повторить.",
       "passwordChangeTitle": "Изменить пароль",
       "passwordChangeSubmit": "Изменить пароль",
       "passwordLinkStartTitle": "Добавить почту и пароль",
@@ -303,6 +328,8 @@
       "emailProvider": "Продолжить с электронной почтой"
     }),
     bg: Object.freeze({
+      "displayName": "Вашето име",
+      "displayNameOptional": "Вашето име (по избор)",
       "email": "Имейл",
       "password": "Парола",
       "token": "Код за потвърждение",
@@ -339,6 +366,12 @@
       "hidePassword": "Скриване на паролата",
       "showPasswordConfirmation": "Показване на потвърждението на паролата",
       "hidePasswordConfirmation": "Скриване на потвърждението на паролата",
+      "nameChangeTitle": "Промяна на името",
+      "nameReady": "Промените се запазват автоматично.",
+      "nameSaving": "Запазване…",
+      "nameSaved": "Запазено.",
+      "nameInvalid": "Въведете име с дължина от 1 до 200 знака.",
+      "nameFailure": "Името не беше запазено. Натиснете Enter, за да опитате отново.",
       "passwordChangeTitle": "Промяна на паролата",
       "passwordChangeSubmit": "Промяна на паролата",
       "passwordLinkStartTitle": "Добавяне на имейл и парола",
@@ -369,6 +402,9 @@
   var AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE =
     "mpr-ui.auth.recovery_lifecycle_changed";
   var AUTH_MUTATION_REPLAY_POLICY = "authorization-before-domain-work";
+  var TAUTH_POST_TRANSPORT = Object.freeze({ method: "POST" });
+  // The browser finishes a name save that starts while the user leaves the page.
+  var TAUTH_PROFILE_TRANSPORT = Object.freeze({ method: "PATCH", keepalive: true });
   var AUTH_SESSION_RETRY_POLICY = Object.freeze({
     initialDelayMs: 250,
     maximumDelayMs: 5000,
@@ -642,11 +678,11 @@
    * @typedef {GoogleAuthProviderConfig|AppleAuthProviderConfig|PasswordAuthProviderConfig} AuthProviderConfig
    * @typedef {{ google: GoogleAuthProviderConfig, apple: AppleAuthProviderConfig, password: PasswordAuthProviderConfig }} AuthProviderMap
    * @typedef {{ loginPath: string, signupPath: string, verifyEmailPath: string, resetStartPath: string, resetCompletePath: string, invitationCompletePath?: string, invitationPreviewPath?: string, resetEnabled?: boolean }} PasswordAuthPathConfig
-   * @typedef {{ passwordChangePath: string, passwordLinkStartPath: string, passwordLinkVerifyPath: string, googleLinkPath: string, unlinkPath: string, disablePath: string }} AccountAuthPathConfig
+   * @typedef {{ passwordChangePath: string, passwordLinkStartPath: string, passwordLinkVerifyPath: string, googleLinkPath: string, unlinkPath: string, disablePath: string, profilePath?: string }} AccountAuthPathConfig
    * @typedef {"login"|"signup"|"verify-email"|"reset-start"|"reset-complete"|"invitation-complete"} PasswordAuthAction
-   * @typedef {"password-change"|"password-link-start"|"password-link-verify"|"google-link"|"unlink"|"disable"} AccountAuthAction
-   * @typedef {{ email?: string, password?: string, token?: string }} PasswordActionRequest
-   * @typedef {{ currentPassword?: string, newPassword?: string, email?: string, password?: string, token?: string, credential?: string, nonceToken?: string, provider?: string, providerId?: string, retainGoogleLink?: boolean }} AccountActionRequest
+   * @typedef {"name-change"|"password-change"|"password-link-start"|"password-link-verify"|"google-link"|"unlink"|"disable"} AccountAuthAction
+   * @typedef {{ displayName?: string, email?: string, password?: string, token?: string }} PasswordActionRequest
+   * @typedef {{ displayName?: string, currentPassword?: string, newPassword?: string, email?: string, password?: string, token?: string, credential?: string, nonceToken?: string, provider?: string, providerId?: string, retainGoogleLink?: boolean }} AccountActionRequest
    * @typedef {{ provider: "apple"|"google"|"password", providerId: string, label: string }} AccountIdentityOption
    * @typedef {{ action: PasswordAuthAction|AccountAuthAction, status: "authenticated"|"accepted"|"updated"|"disabled", expiresUnix?: number|null }} NormalizedAuthActionResult
    * @typedef {{ mode: PasswordAuthAction, status: "loading"|"success"|"error", code?: string }} PasswordAuthStatusEventDetail
@@ -1106,7 +1142,7 @@
       "account",
       AUTH_CONFIG_ACCOUNT_KEYS,
       "auth.account",
-      [],
+      AUTH_CONFIG_ACCOUNT_OPTIONAL_KEYS,
     );
     if (passwordProvider.navigateTo && passwordConfig) {
       throw createAuthConfigError(
@@ -6386,6 +6422,18 @@
       return value;
     }
 
+    /** An omitted field is empty text. */
+    function readOptionalActionString(request, key, code) {
+      var value = request[key];
+      if (value === undefined) {
+        return "";
+      }
+      if (typeof value !== "string") {
+        throw createTAuthActionError(code, key + " must be a string");
+      }
+      return value.trim();
+    }
+
     function readTAuthActionPayload(response, failureCode, acceptsNoContent) {
       if (acceptsNoContent && response && response.status === 204) {
         return Promise.resolve(null);
@@ -6422,9 +6470,10 @@
     /**
      * @param {string} path
      * @param {object|null} requestBody
+     * @param {{ method: string, keepalive?: boolean }} transport
      * @returns {Promise<Response>}
      */
-    function sendTAuthAction(path, requestBody) {
+    function sendTAuthAction(path, requestBody, transport) {
       configureTenantId();
       if (typeof global.fetch !== "function") {
         return Promise.reject(
@@ -6435,7 +6484,8 @@
         );
       }
       return global.fetch(joinUrl(options.tauthUrl, path), {
-        method: "POST",
+        method: transport.method,
+        keepalive: transport.keepalive === true,
         credentials: "include",
         headers: withTenantHeader({
           "Content-Type": "application/json",
@@ -6447,7 +6497,7 @@
 
     function postTAuthAction(path, requestBody, failureCode) {
       var requestLifecycleVersion = lifecycleVersion;
-      return sendTAuthAction(path, requestBody).then(function readActionResponse(response) {
+      return sendTAuthAction(path, requestBody, TAUTH_POST_TRANSPORT).then(function readActionResponse(response) {
         return readTAuthActionResult(response, failureCode, false, requestLifecycleVersion);
       });
     }
@@ -6456,10 +6506,10 @@
      * Account actions require a session. An expired session is renewed once before the
      * action is repeated for the same user.
      */
-    function postAccountAction(path, requestBody, failureCode, acceptsNoContent) {
+    function sendAccountAction(path, requestBody, transport, failureCode, acceptsNoContent) {
       var requestLifecycleVersion = lifecycleVersion;
       var accountUserId = state.profile?.user_id;
-      return sendTAuthAction(path, requestBody)
+      return sendTAuthAction(path, requestBody, transport)
         .then(function renewExpiredSession(response) {
           return isExpiredSessionResponse(response).then(function recoverSession(isExpired) {
             if (!isExpired) {
@@ -6478,7 +6528,7 @@
                   "The renewed session belongs to a different account",
                 );
               }
-              return sendTAuthAction(path, requestBody);
+              return sendTAuthAction(path, requestBody, transport);
             });
           });
         })
@@ -6617,7 +6667,7 @@
             return {
               email: requireActionString(request, "email", "mpr-ui.auth.email_required"),
               password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
-              display_name: "",
+              display_name: readOptionalActionString(request, "displayName", "mpr-ui.auth.display_name_invalid"),
               avatar_url: "",
             };
           },
@@ -6751,6 +6801,17 @@
         );
       }
       var actionDefinitions = {
+        "name-change": {
+          path: options.account.profilePath,
+          transport: TAUTH_PROFILE_TRANSPORT,
+          body: function createNameChangeBody() {
+            return {
+              display_name: requireActionString(request, "displayName", ACCOUNT_NAME_REQUIRED_ERROR_CODE).trim(),
+            };
+          },
+          challenge: false,
+          failureCode: "mpr-ui.account.name_change_failed",
+        },
         "password-change": {
           path: options.account.passwordChangePath,
           body: function createPasswordChangeBody() {
@@ -6842,6 +6903,12 @@
           ),
         );
       }
+      if (!definition.path) {
+        return Promise.reject(createAuthConfigError(
+          AUTH_CONFIG_ERROR_CODES.VALUE_REQUIRED,
+          ACCOUNT_PROFILE_PATH_REQUIRED_MESSAGE,
+        ));
+      }
       var requestBody;
       var pendingGoogleLink;
       try {
@@ -6860,9 +6927,11 @@
         requestBody.provider === AUTH_PROVIDER_IDS.GOOGLE && requestBody.provider_id === recentGoogle.providerId;
       var changedGoogleLink = pendingGoogleLink || (removesRecentLink ? recentGoogle : null);
       var accountActionLifecycle = lifecycleVersion;
-      return postAccountAction(
+      var accountUserId = state.profile.user_id;
+      return sendAccountAction(
         definition.path,
         requestBody,
+        definition.transport || TAUTH_POST_TRANSPORT,
         definition.failureCode,
         definition.disable === true,
       ).then(function applyAccountAction(payload) {
@@ -6882,19 +6951,17 @@
           );
           return publicChallengeResult;
         }
-        if (changedGoogleLink) {
-          requireCurrentAuthRecoveryLifecycle(accountActionLifecycle);
-          if (state.profile?.user_id !== changedGoogleLink.userId || payload.user_id !== changedGoogleLink.userId) {
-            throw createAuthRecoveryError(
-              AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
-              "Google link action belongs to a different account",
-            );
-          }
-          if (pendingGoogleLink) {
-            recentGoogleLinks.set(state, pendingGoogleLink);
-          } else if (recentGoogleLinks.get(state) === changedGoogleLink) {
-            recentGoogleLinks.delete(state);
-          }
+        requireCurrentAuthRecoveryLifecycle(accountActionLifecycle);
+        if (state.profile?.user_id !== accountUserId || payload.user_id !== accountUserId) {
+          throw createAuthRecoveryError(
+            AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+            "Account action belongs to a different account",
+          );
+        }
+        if (pendingGoogleLink) {
+          recentGoogleLinks.set(state, pendingGoogleLink);
+        } else if (changedGoogleLink && recentGoogleLinks.get(state) === changedGoogleLink) {
+          recentGoogleLinks.delete(state);
         }
         markAuthenticated(payload);
         var updatedResult = Object.freeze({ action: action, status: "updated" });
@@ -16850,6 +16917,7 @@
         title: labels.signupTitle,
         submit: labels.signupSubmit,
         fields: Object.freeze([
+          Object.freeze({ key: "displayName", label: labels.displayNameOptional, type: "text", autocomplete: "name", optional: true }),
           Object.freeze({ key: "email", label: labels.email, type: "email", autocomplete: "email" }),
           Object.freeze({ key: "password", label: labels.password, type: "password", autocomplete: "new-password", secret: true }),
         ]),
@@ -16901,6 +16969,12 @@
     });
 
     var account = Object.freeze({
+      "name-change": Object.freeze({
+        title: labels.nameChangeTitle,
+        fields: Object.freeze([
+          Object.freeze({ key: "displayName", label: labels.displayName, type: "text", autocomplete: "name" }),
+        ]),
+      }),
       "password-change": Object.freeze({
         title: labels.passwordChangeTitle,
         submit: labels.passwordChangeSubmit,
@@ -17252,7 +17326,7 @@
     inputElement.className = "mpr-auth-form__input";
     inputElement.name = fieldDefinition.key;
     inputElement.autocomplete = fieldDefinition.autocomplete;
-    inputElement.required = true;
+    inputElement.required = fieldDefinition.optional !== true;
     inputElement.disabled = disabled;
     if (fieldDefinition.type === "select") {
       fieldDefinition.options.forEach(function appendAuthFieldOption(optionDefinition) {
@@ -17295,7 +17369,7 @@
     return { element: passwordField, input: inputElement, reveal: { button: button, setRevealed: setRevealed } };
   }
 
-  function createAuthForm(documentObject, definition, disabled, includeSubmitButton) {
+  function createAuthForm(documentObject, definition, disabled) {
     var formElement = documentObject.createElement("form");
     var titleElement = documentObject.createElement("h2");
     var submitButton = null;
@@ -17315,7 +17389,7 @@
       }
       formElement.appendChild(field.element);
     });
-    if (includeSubmitButton !== false) {
+    if (definition.submit) {
       submitButton = documentObject.createElement("button");
       submitButton.className = "mpr-auth-form__submit";
       submitButton.type = "submit";
@@ -17915,6 +17989,228 @@
     });
   }
 
+  /**
+   * TAuth uses the email as the account name until the user chooses a name.
+   * @param {object} profile
+   * @returns {string}
+   */
+  function readChosenAccountName(profile) {
+    var accountName = resolveProfileFullName(profile);
+    return accountName === profile.user_email ? "" : accountName;
+  }
+
+  /**
+   * @typedef {{ status: "ready"|"loading"|"success"|"error", code: string|null }} AccountNameState
+   * @typedef {{ input: HTMLInputElement, show: (state: AccountNameState) => void, report: (state: AccountNameState) => void }} AccountNameView
+   */
+
+  /**
+   * Saves the account name of one signed-in user while the user edits it.
+   * One request runs at a time. A newer edit is saved after the running request ends.
+   * The editor outlives a form, so an unsaved edit survives a form update or an expired session.
+   * @param {object} authController
+   */
+  function createAccountNameEditor(authController) {
+    var accountUserId = authController.state.profile.user_id;
+    var draftName = readChosenAccountName(authController.state.profile);
+    /**
+     * The name in TAuth, or null after a failed save whose outcome is unknown.
+     * @type {string|null}
+     */
+    var savedName = draftName;
+    /** @type {AccountNameState} */
+    var nameState = { status: "ready", code: null };
+    /** @type {AccountNameView|null} */
+    var nameView = null;
+    var typingPause = null;
+    /** @type {{ name: string }|null} */
+    var runningSave = null;
+    var isDraftRejected = false;
+    var isFormRenewedDuringSave = false;
+    var windowObject = global.window;
+
+    function isAccountSignedIn() {
+      return authController.state.profile?.user_id === accountUserId;
+    }
+
+    function setNameState(status, code) {
+      nameState = { status: status, code: code };
+      if (nameView) {
+        nameView.show(nameState);
+      }
+    }
+
+    function reportNameState(status, code) {
+      setNameState(status, code);
+      if (nameView) {
+        nameView.report(nameState);
+      }
+    }
+
+    /** @param {{ name: string }} endedSave */
+    function finishSave(endedSave, status, code) {
+      var continuesEdit = isFormRenewedDuringSave || draftName !== endedSave.name;
+      runningSave = null;
+      reportNameState(status, code);
+      if (continuesEdit) {
+        resume();
+      }
+    }
+
+    /**
+     * A session of another account fails each repeat until the user signs in again.
+     * A sign-out during the save gives the same code, but the edit continues after the sign-in.
+     */
+    function isPermanentFailure(errorCode) {
+      return errorCode === ACCOUNT_NAME_INVALID_ERROR_CODE ||
+        (errorCode === AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE &&
+          isAccountSignedIn() &&
+          !isFormRenewedDuringSave);
+    }
+
+    /** Saves the edit now, also when the same edit failed before. */
+    function save() {
+      global.clearTimeout(typingPause);
+      typingPause = null;
+      if (runningSave || !isAccountSignedIn()) {
+        return;
+      }
+      // An empty field of an account without a chosen name has nothing to save.
+      if (!draftName && !readChosenAccountName(authController.state.profile)) {
+        savedName = draftName;
+      }
+      if (draftName === savedName) {
+        if (nameState.status === "error") {
+          setNameState("ready", null);
+        }
+        return;
+      }
+      if (!draftName) {
+        isDraftRejected = true;
+        reportNameState("error", ACCOUNT_NAME_REQUIRED_ERROR_CODE);
+        return;
+      }
+      var currentSave = { name: draftName };
+      runningSave = currentSave;
+      isFormRenewedDuringSave = false;
+      reportNameState("loading", null);
+      authController
+        .performAccountAction(ACCOUNT_NAME_CHANGE_ACTION, { displayName: currentSave.name })
+        .then(
+          function handleNameSaved() {
+            if (runningSave !== currentSave) {
+              return;
+            }
+            savedName = currentSave.name;
+            finishSave(currentSave, "success", null);
+          },
+          function handleNameFailure(error) {
+            if (runningSave !== currentSave) {
+              return;
+            }
+            var errorCode = error.code || ACCOUNT_ACTION_FAILED_ERROR_CODE;
+            if (errorCode !== ACCOUNT_NAME_INVALID_ERROR_CODE) {
+              savedName = null;
+            }
+            isDraftRejected = isPermanentFailure(errorCode) && draftName === currentSave.name;
+            finishSave(currentSave, "error", errorCode);
+          },
+        );
+    }
+
+    /** Saves the edit now unless it is already rejected. */
+    function flush() {
+      if (!isDraftRejected) {
+        save();
+      }
+    }
+
+    /** Continues an unsaved edit unless the user is still typing. */
+    function resume() {
+      if (typingPause === null) {
+        flush();
+      }
+    }
+
+    /** The page cannot wait for the running save, so a newer edit is sent beside it. */
+    function saveBeforeLeave() {
+      if (runningSave && runningSave.name !== draftName) {
+        runningSave = null;
+        savedName = null;
+      }
+      flush();
+    }
+
+    function followProfile() {
+      if (runningSave) {
+        return;
+      }
+      var isEdited = draftName !== savedName;
+      if (savedName !== null) {
+        savedName = readChosenAccountName(authController.state.profile);
+      }
+      if (isEdited) {
+        resume();
+        return;
+      }
+      draftName = savedName;
+      if (nameView && nameView.input.value.trim() !== savedName) {
+        nameView.input.value = savedName;
+      }
+    }
+
+    return Object.freeze({
+      belongsTo: function belongsTo(candidateController) {
+        return candidateController === authController && isAccountSignedIn();
+      },
+      /** @param {AccountNameView} nextView */
+      attach: function attach(nextView) {
+        nameView = nextView;
+        nameView.input.value = draftName;
+        nameView.show(nameState);
+        windowObject.addEventListener("online", resume);
+        windowObject.addEventListener("pagehide", saveBeforeLeave);
+        isFormRenewedDuringSave = runningSave !== null;
+        followProfile();
+      },
+      detach: function detach() {
+        nameView = null;
+        if (!isAccountSignedIn() && nameState.code === AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE) {
+          isDraftRejected = false;
+        }
+        windowObject.removeEventListener("online", resume);
+        windowObject.removeEventListener("pagehide", saveBeforeLeave);
+      },
+      /** @param {string} value */
+      edit: function edit(value) {
+        draftName = value.trim();
+        isDraftRejected = false;
+        if (!runningSave) {
+          setNameState("ready", null);
+        }
+        global.clearTimeout(typingPause);
+        typingPause = global.setTimeout(save, ACCOUNT_NAME_TYPING_PAUSE_MS);
+      },
+      save: save,
+      flush: flush,
+      followProfile: followProfile,
+    });
+  }
+
+  /**
+   * @param {AccountNameState} nameState
+   * @param {{ nameReady: string, nameSaving: string, nameSaved: string, nameInvalid: string, nameFailure: string }} labels
+   * @returns {string}
+   */
+  function accountNameMessage(nameState, labels) {
+    if (nameState.status === "error") {
+      return nameState.code === ACCOUNT_NAME_REQUIRED_ERROR_CODE || nameState.code === ACCOUNT_NAME_INVALID_ERROR_CODE
+        ? labels.nameInvalid
+        : labels.nameFailure;
+    }
+    return { ready: labels.nameReady, loading: labels.nameSaving, success: labels.nameSaved }[nameState.status];
+  }
+
   function defineAccountPanelElement(registry) {
     registry.define("mpr-account-panel", function setupAccountPanelElement(Base) {
       return class MprAccountPanelElement extends Base {
@@ -17925,7 +18221,9 @@
           this.__accountProviderActionCleanup = null;
           this.__accountAuthTarget = null;
           this.__accountAttempt = 0;
-          this.__accountPendingUserId = null;
+          this.__accountUserId = null;
+          this.__accountActionPending = false;
+          this.__accountNameEditor = null;
           this.__accountAuthEventHandler = this.__handleAccountAuthEvent.bind(this);
         }
         static get observedAttributes() {
@@ -17949,7 +18247,8 @@
         destroy() {
           disconnectAuthFormLocaleObserver(this);
           this.__accountAttempt += 1;
-          this.__accountPendingUserId = null;
+          this.__accountActionPending = false;
+          this.__closeAccountNameEditor();
           challengeTokenForms.delete(this);
           this.__detachAccountAuthEvents();
           if (this.__accountForm && this.__accountSubmitHandler) {
@@ -17964,12 +18263,11 @@
           clearNodeContents(this);
         }
         __handleAccountAuthEvent(event) {
-          if (
-            this.__accountPendingUserId !== null &&
-            (event.type === ACCOUNT_UPDATED_EVENT ||
-              (event.type === AUTHENTICATED_EVENT &&
-                event.detail?.profile?.user_id === this.__accountPendingUserId))
-          ) {
+          if (event.type === AUTHENTICATED_EVENT && event.detail?.profile?.user_id === this.__accountUserId) {
+            this.__accountNameEditor?.followProfile();
+            return;
+          }
+          if (event.type === ACCOUNT_UPDATED_EVENT && this.__accountActionPending) {
             return;
           }
           if (
@@ -18008,13 +18306,66 @@
             },
           );
         }
+        __closeAccountNameEditor() {
+          this.__accountNameEditor?.detach();
+          this.__accountNameEditor?.flush();
+        }
+        __mountAccountNameEditor(authContext, formElements, hostDisabled) {
+          if (!this.__accountNameEditor?.belongsTo(authContext.controller)) {
+            this.__closeAccountNameEditor();
+            this.__accountNameEditor = createAccountNameEditor(authContext.controller);
+          }
+          var accountElement = this;
+          var nameEditor = this.__accountNameEditor;
+          var nameInput = formElements.inputs.displayName;
+          nameInput.addEventListener("input", function handleNameInput() {
+            nameEditor.edit(nameInput.value);
+          });
+          nameInput.addEventListener("change", nameEditor.flush);
+          this.__accountSubmitHandler = function handleNameSubmit(event) {
+            event.preventDefault();
+            nameEditor.save();
+          };
+          // Enter reaches the editor, which explains an empty name in the form language.
+          formElements.form.noValidate = true;
+          formElements.form.addEventListener("submit", this.__accountSubmitHandler);
+          this.__accountForm = formElements.form;
+          this.appendChild(formElements.form);
+          nameEditor.attach({
+            input: nameInput,
+            show: function showNameState(nameState) {
+              setAuthFormStatus(
+                formElements,
+                nameState.status,
+                accountNameMessage(nameState, authContext.labels),
+                hostDisabled,
+              );
+              setAttributeOrRemove(accountElement, "data-mpr-account-panel-error", nameState.code);
+              accountElement.setAttribute("data-mpr-account-panel-status", nameState.status);
+            },
+            report: function reportNameState(nameState) {
+              if (nameState.status === "loading") {
+                dispatchEvent(accountElement, "mpr-ui:account-panel:submit", {
+                  action: ACCOUNT_NAME_CHANGE_ACTION,
+                });
+                return;
+              }
+              dispatchEvent(accountElement, "mpr-ui:account-panel:status", Object.assign(
+                { action: ACCOUNT_NAME_CHANGE_ACTION, status: nameState.status },
+                nameState.code ? { code: nameState.code } : {},
+              ));
+            },
+          });
+        }
         __renderAccountPanel() {
           if (!this.__mprConnected) {
             return;
           }
           observeAuthFormLocale(this);
           this.__accountAttempt += 1;
-          this.__accountPendingUserId = null;
+          this.__accountUserId = null;
+          this.__accountActionPending = false;
+          this.__accountNameEditor?.detach();
           if (this.__accountForm && this.__accountSubmitHandler) {
             this.__accountForm.removeEventListener("submit", this.__accountSubmitHandler);
           }
@@ -18026,6 +18377,9 @@
           this.__accountSubmitHandler = null;
           clearNodeContents(this);
           var action = this.getAttribute(ACCOUNT_PANEL_ACTION_ATTRIBUTE);
+          if (action !== ACCOUNT_NAME_CHANGE_ACTION) {
+            this.__closeAccountNameEditor();
+          }
           if (ACCOUNT_PANEL_ACTIONS.indexOf(action) === -1) {
             renderAuthComponentError(
               this,
@@ -18052,6 +18406,12 @@
             if (action === "google-link" && !usesGoogleIdentityServices(authContext.options.providers.google)) {
               throw createGoogleIdentityServicesDisabledError();
             }
+            if (action === ACCOUNT_NAME_CHANGE_ACTION && !authContext.options.account.profilePath) {
+              throw createAuthConfigError(
+                AUTH_CONFIG_ERROR_CODES.VALUE_REQUIRED,
+                ACCOUNT_PROFILE_PATH_REQUIRED_MESSAGE,
+              );
+            }
           } catch (error) {
             renderAuthComponentError(this, "data-mpr-account-panel-error", error);
             return;
@@ -18070,6 +18430,7 @@
             this.appendChild(unauthenticatedElement);
             return;
           }
+          this.__accountUserId = authContext.controller.state.profile.user_id;
           if (action === "unlink" && retainGoogleLink) {
             unlinkGoogleLink = recentGoogleLinks.get(authContext.controller.state);
             if (!unlinkGoogleLink) {
@@ -18092,17 +18453,16 @@
           }
           var definition = accountPanelFormDefinition(action, identityOptions, authContext);
           var hostDisabled = this.hasAttribute("disabled");
-          var formElements = createAuthForm(
-            documentObject,
-            definition,
-            hostDisabled,
-            action !== "google-link",
-          );
+          var formElements = createAuthForm(documentObject, definition, hostDisabled);
           formElements.form.lang = authContext.locale;
           try {
             applyChallengeTokenFragment(this, formElements.inputs, authContext.locale);
           } catch (error) {
             renderAuthComponentError(this, "data-mpr-account-panel-error", error);
+            return;
+          }
+          if (action === ACCOUNT_NAME_CHANGE_ACTION) {
+            this.__mountAccountNameEditor(authContext, formElements, hostDisabled);
             return;
           }
           var accountElement = this;
@@ -18111,7 +18471,7 @@
             if (currentAttempt !== accountElement.__accountAttempt) {
               return;
             }
-            accountElement.__accountPendingUserId = null;
+            accountElement.__accountActionPending = false;
             if (unlinkGoogleLink) {
               accountElement.__renderAccountPanel();
             } else {
@@ -18134,11 +18494,11 @@
             if (currentAttempt !== accountElement.__accountAttempt) {
               return;
             }
-            accountElement.__accountPendingUserId = null;
+            accountElement.__accountActionPending = false;
             var errorCode =
               error && error.code
                 ? error.code
-                : "mpr-ui.account_panel.action_failed";
+                : ACCOUNT_ACTION_FAILED_ERROR_CODE;
             setAuthFormStatus(
               formElements,
               "error",
@@ -18201,7 +18561,7 @@
                   if (currentAttempt !== accountElement.__accountAttempt) {
                     return;
                   }
-                  accountElement.__accountPendingUserId = authContext.controller.state.profile.user_id;
+                  accountElement.__accountActionPending = true;
                   setAuthFormStatus(
                     formElements,
                     "loading",
@@ -18281,7 +18641,7 @@
               return;
             }
             clearAuthFormSecrets(definition, formElements.inputs);
-            accountElement.__accountPendingUserId = authContext.controller.state.profile.user_id;
+            accountElement.__accountActionPending = true;
             setAuthFormStatus(
               formElements,
               "loading",

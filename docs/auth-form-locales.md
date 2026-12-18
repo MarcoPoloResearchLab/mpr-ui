@@ -13,7 +13,7 @@ It does not change the tenant, endpoints, authentication owner, or session.
 
 The locale controls field labels, form titles, tabs, navigation, and form status messages.
 A change to the nearest `locale` attribute updates the dependent controls.
-A locale change removes the previous form and its secrets.
+A locale change removes the previous form and its secrets. The `name-change` form keeps an unsaved name.
 Existing request and lifecycle events retain their current shapes.
 The rendered form declares its language through `lang`.
 

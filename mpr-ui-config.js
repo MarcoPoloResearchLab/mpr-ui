@@ -109,6 +109,7 @@
     "unlinkPath",
     "disablePath",
   ]);
+  var AUTH_ACCOUNT_OPTIONAL_KEYS = Object.freeze(["profilePath"]);
   var APPLE_PROVIDER_LABELS = Object.freeze([
     "Sign in with Apple",
     "Sign up with Apple",
@@ -519,7 +520,7 @@
       "account",
       AUTH_ACCOUNT_KEYS,
       SECTION_AUTH_ACCOUNT,
-      [],
+      AUTH_ACCOUNT_OPTIONAL_KEYS,
     );
     if (providers.password.navigateTo && password) {
       throw new Error(CONFIG_FILE_LABEL + " cannot combine auth.password with auth.providers.password.navigateTo");
