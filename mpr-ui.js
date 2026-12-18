@@ -401,6 +401,10 @@
   var AUTH_RECOVERY_LOCK_PREFIX = "mpr-ui:auth:recovery:v2:";
   var AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE =
     "mpr-ui.auth.recovery_lifecycle_changed";
+  var AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE =
+    "mpr-ui.auth.session_recovery_failed";
+  // Another tab can hold the recovery lock during a long service failure.
+  var AUTH_SESSION_CHECK_LOCK_TIMEOUT_MS = 10000;
   var AUTH_MUTATION_REPLAY_POLICY = "authorization-before-domain-work";
   var TAUTH_POST_TRANSPORT = Object.freeze({ method: "POST" });
   // The browser finishes a name save that starts while the user leaves the page.
@@ -1723,7 +1727,7 @@
       return Promise.resolve({
         status: "error",
         profile: null,
-        code: "mpr-ui.auth.session_recovery_failed",
+        code: AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
       });
     }
     return global
@@ -1744,7 +1748,7 @@
             return {
               status: "error",
               profile: null,
-              code: "mpr-ui.auth.session_recovery_failed",
+              code: AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
             };
           }
           if (response.status === 204) {
@@ -1758,7 +1762,7 @@
             return {
               status: "error",
               profile: null,
-              code: "mpr-ui.auth.session_recovery_failed",
+              code: AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
               responseStatus: response.status,
             };
           }
@@ -1791,7 +1795,7 @@
           return {
             status: "error",
             profile: null,
-            code: "mpr-ui.auth.session_recovery_failed",
+            code: AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
           };
         },
       );
@@ -1804,7 +1808,7 @@
       }
       if (!isRetryableAuthSessionResult(result)) {
         throw createAuthRecoveryError(
-          result.code || "mpr-ui.auth.session_recovery_failed",
+          result.code || AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
           "TAuth session recovery returned a permanent failure",
           result.responseStatus,
         );
@@ -1813,6 +1817,40 @@
         return requestAuthSessionRecoveryUntilSettled(authOptions, attempt + 1);
       });
     });
+  }
+
+  /**
+   * Reads the profile of the current session once. The session endpoint can renew the
+   * session, so this request shares the Web Lock of session recovery.
+   * @param {AuthOptions} authOptions
+   * @returns {Promise<object|null>} null after the session ended
+   */
+  async function requestAuthSessionCheck(authOptions) {
+    var lockManager = requireAuthRecoveryLocks();
+    var lockName = AUTH_RECOVERY_LOCK_PREFIX + authRecoveryScope(authOptions);
+    var result;
+    try {
+      result = await lockManager.request(
+        lockName,
+        { signal: global.AbortSignal.timeout(AUTH_SESSION_CHECK_LOCK_TIMEOUT_MS) },
+        function readSessionInsideWebLock() {
+          return requestAuthSessionRecovery(authOptions);
+        },
+      );
+    } catch (error) {
+      throw createAuthRecoveryError(
+        AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
+        "The session check could not get the recovery lock: " + error.message,
+      );
+    }
+    if (result.status === "error") {
+      throw createAuthRecoveryError(
+        result.code,
+        "TAuth could not confirm the signed-in account",
+        result.responseStatus,
+      );
+    }
+    return result.profile;
   }
 
   /**
@@ -5751,6 +5789,21 @@
     var hasCompletedInitialBootstrap = false;
     var sessionSyncWindowTarget = null;
     var sessionSyncDocumentTarget = null;
+    /** Follows the window events, because `hasFocus()` stays true while a frame has the focus. */
+    var isWindowFocused = global.document.hasFocus();
+    var isPageVisible = !global.document.hidden;
+    /** Counts each time the user leaves this page or returns to it. */
+    var pagePeriod = 0;
+    /**
+     * Another tab can replace the session only after the user leaves this page.
+     * The account stays confirmed until then.
+     */
+    var isAccountConfirmed = isPageActive();
+    /**
+     * The running check that started after the user last returned to this page.
+     * @type {Promise<string|null>|null}
+     */
+    var accountCheck = null;
 
     function isCurrentLifecycleVersion(candidateVersion) {
       return candidateVersion === lifecycleVersion;
@@ -5758,6 +5811,7 @@
 
     function invalidateAuthLifecycle() {
       lifecycleVersion += 1;
+      accountCheck = null;
       cancelPendingRedirect();
       recentGoogleLinks.delete(state);
       if (nonceRequest) {
@@ -5880,6 +5934,138 @@
       }
       sessionSyncWindowTarget = null;
       sessionSyncDocumentTarget = null;
+    }
+
+    /** A new sign-in or sign-out is newer than each request that already runs. */
+    function advanceAuthSignal() {
+      authSignalVersion += 1;
+      accountCheck = null;
+    }
+
+    /** @returns {() => boolean} tells whether the sign-in and the page period are still the same */
+    function captureAuthSignal() {
+      var capturedLifecycleVersion = lifecycleVersion;
+      var capturedAuthSignalVersion = authSignalVersion;
+      var capturedPagePeriod = pagePeriod;
+      return function isCurrentAuthSignal() {
+        return (
+          !isDestroyed &&
+          isCurrentLifecycleVersion(capturedLifecycleVersion) &&
+          authSignalVersion === capturedAuthSignalVersion &&
+          pagePeriod === capturedPagePeriod
+        );
+      };
+    }
+
+    function isPageActive() {
+      return isPageVisible && isWindowFocused;
+    }
+
+    /** Another tab can replace the session in each period, so an older check proves nothing. */
+    function startPagePeriod() {
+      pagePeriod += 1;
+      isAccountConfirmed = false;
+      accountCheck = null;
+    }
+
+    /** The browser can repeat an event, so only a change starts a period. */
+    function followPageActivity(isVisible, isFocused) {
+      if (isVisible !== isPageVisible || isFocused !== isWindowFocused) {
+        isPageVisible = isVisible;
+        isWindowFocused = isFocused;
+        startPagePeriod();
+      }
+      checkUnconfirmedAccount();
+    }
+
+    function handleWindowBlur() {
+      followPageActivity(isPageVisible, false);
+    }
+
+    function handleWindowFocus() {
+      followPageActivity(isPageVisible, true);
+    }
+
+    function handlePageVisibilityChange() {
+      followPageActivity(!global.document.hidden, isWindowFocused);
+    }
+
+    function attachAccountCheckListeners() {
+      global.window.addEventListener("blur", handleWindowBlur);
+      global.window.addEventListener("focus", handleWindowFocus);
+      global.window.addEventListener("online", checkUnconfirmedAccount);
+      global.document.addEventListener("visibilitychange", handlePageVisibilityChange);
+    }
+
+    function detachAccountCheckListeners() {
+      global.window.removeEventListener("blur", handleWindowBlur);
+      global.window.removeEventListener("focus", handleWindowFocus);
+      global.window.removeEventListener("online", checkUnconfirmedAccount);
+      global.document.removeEventListener("visibilitychange", handlePageVisibilityChange);
+    }
+
+    /**
+     * Reads the session and publishes a changed user.
+     * @returns {Promise<string|null>} the user ID of the session, or null after it ended
+     */
+    function checkAccount() {
+      if (accountCheck) {
+        return accountCheck;
+      }
+      var isCurrentAuthSignal = captureAuthSignal();
+      var currentCheck = requestAuthSessionCheck(options)
+        .then(function applyAccountCheck(profile) {
+          if (isCurrentAuthSignal() && state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED) {
+            if (accountCheck === currentCheck) {
+              isAccountConfirmed = true;
+            }
+            if (!profile) {
+              clearAuthRestoreHint(options);
+              markUnauthenticated();
+            } else if (profile.user_id !== state.profile.user_id) {
+              markAuthenticated(profile);
+            }
+          }
+          return profile ? profile.user_id : null;
+        })
+        .finally(function finishAccountCheck() {
+          if (accountCheck === currentCheck) {
+            accountCheck = null;
+          }
+        });
+      if (isPageActive()) {
+        accountCheck = currentCheck;
+      }
+      return currentCheck;
+    }
+
+    /**
+     * The check runs only on the page that has focus. Pages on several origins can share
+     * one session, and concurrent renewals would end it.
+     */
+    function checkUnconfirmedAccount() {
+      if (
+        isAccountConfirmed ||
+        accountCheck ||
+        state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED ||
+        !isPageActive()
+      ) {
+        return;
+      }
+      var isCurrentAuthSignal = captureAuthSignal();
+      checkAccount().catch(function reportAccountCheckFailure(error) {
+        var isTemporary =
+          error.code === AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE &&
+          isRetryableAuthSessionError(error);
+        if (isTemporary || !isCurrentAuthSignal()) {
+          // The next return, connection, or account action repeats the check.
+          return;
+        }
+        emitError(error.code, {
+          message: error.message,
+          status: typeof error.status === "number" ? error.status : null,
+        });
+      });
     }
 
     /** @param {AbortSignal} signal */
@@ -6078,7 +6264,7 @@
           }
         }),
       };
-      authSignalVersion += 1;
+      advanceAuthSignal();
       rememberAuthRestoreHint(options);
       pendingRedirectHintKeys.add(attempt.hintKey);
       attempt.promise = Promise.resolve().then(function navigateToProvider() {
@@ -6181,6 +6367,7 @@
           profile: profile,
         });
       }
+      checkUnconfirmedAccount();
     }
 
     function markUnauthenticated(config) {
@@ -6221,7 +6408,7 @@
       if (isDestroyed) {
         return;
       }
-      authSignalVersion += 1;
+      advanceAuthSignal();
       var resolvedProfile = profile || pendingProfile || null;
       if (profile && pendingProfile) {
         resolvedProfile = Object.assign({}, pendingProfile, profile);
@@ -6234,7 +6421,7 @@
       if (isDestroyed || (redirectAttempt && !state.profile)) {
         return;
       }
-      authSignalVersion += 1;
+      advanceAuthSignal();
       pendingProfile = null;
       markUnauthenticated();
     }
@@ -6502,14 +6689,50 @@
       });
     }
 
+    function requireAccountUser(sessionUserId, accountUserId) {
+      if (sessionUserId !== accountUserId || state.profile?.user_id !== accountUserId) {
+        throw createAuthRecoveryError(
+          AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+          "Account action belongs to a different account",
+        );
+      }
+    }
+
+    /**
+     * Sends an account request only while the session belongs to the user who requested it.
+     * A confirmed account sends without delay, so a save also leaves with a closing page.
+     * The check is repeated when the user leaves the page or returns while the request waits.
+     * @param {string} path
+     * @param {object|null} requestBody
+     * @param {{ method: string, keepalive?: boolean }} transport
+     * @param {{ userId: string, lifecycleVersion: number }} requester
+     * @returns {Promise<Response>}
+     */
+    async function sendAccountRequest(path, requestBody, transport, requester) {
+      var sessionUserId;
+      var checkedPagePeriod;
+      do {
+        checkedPagePeriod = pagePeriod;
+        sessionUserId = isAccountConfirmed ? state.profile?.user_id : await checkAccount();
+        if (!isCurrentLifecycleVersion(requester.lifecycleVersion)) {
+          throw createAuthRecoveryError(
+            AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+            "Account action belongs to an obsolete auth controller lifecycle",
+          );
+        }
+      } while (checkedPagePeriod !== pagePeriod);
+      requireAccountUser(sessionUserId, requester.userId);
+      return sendTAuthAction(path, requestBody, transport);
+    }
+
     /**
      * Account actions require a session. An expired session is renewed once before the
      * action is repeated for the same user.
      */
     function sendAccountAction(path, requestBody, transport, failureCode, acceptsNoContent) {
       var requestLifecycleVersion = lifecycleVersion;
-      var accountUserId = state.profile?.user_id;
-      return sendTAuthAction(path, requestBody, transport)
+      var requester = { userId: state.profile?.user_id, lifecycleVersion: requestLifecycleVersion };
+      return sendAccountRequest(path, requestBody, transport, requester)
         .then(function renewExpiredSession(response) {
           return isExpiredSessionResponse(response).then(function recoverSession(isExpired) {
             if (!isExpired) {
@@ -6522,13 +6745,7 @@
               if (result.status !== "authenticated") {
                 return response;
               }
-              if (state.profile?.user_id !== accountUserId) {
-                throw createAuthRecoveryError(
-                  AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
-                  "The renewed session belongs to a different account",
-                );
-              }
-              return sendTAuthAction(path, requestBody, transport);
+              return sendAccountRequest(path, requestBody, transport, requester);
             });
           });
         })
@@ -6750,6 +6967,7 @@
         definition.failureCode,
       ).then(function applyPasswordAction(payload) {
         if (definition.profile) {
+          advanceAuthSignal();
           markAuthenticated(payload);
           return Object.freeze({ action: action, status: "authenticated" });
         }
@@ -6952,12 +7170,7 @@
           return publicChallengeResult;
         }
         requireCurrentAuthRecoveryLifecycle(accountActionLifecycle);
-        if (state.profile?.user_id !== accountUserId || payload.user_id !== accountUserId) {
-          throw createAuthRecoveryError(
-            AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
-            "Account action belongs to a different account",
-          );
-        }
+        requireAccountUser(payload.user_id, accountUserId);
         if (pendingGoogleLink) {
           recentGoogleLinks.set(state, pendingGoogleLink);
         } else if (changedGoogleLink && recentGoogleLinks.get(state) === changedGoogleLink) {
@@ -7042,7 +7255,7 @@
             error && error.code
               ? error
               : createAuthRecoveryError(
-                  "mpr-ui.auth.session_recovery_failed",
+                  AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
                   "TAuth session recovery failed",
                 );
           clearAuthRestoreHint(options);
@@ -7217,6 +7430,10 @@
       invalidateAuthLifecycle();
       pendingProfile = null;
       detachSessionSyncListeners();
+      detachAccountCheckListeners();
+      // A panel that is removed together with this controller still sends its unsaved edit.
+      // After that, the controller cannot notice that the user leaves the page.
+      Promise.resolve().then(startPagePeriod);
       setAttributeOrRemove(rootElement, "data-mpr-auth-status", null);
     }
 
@@ -7248,6 +7465,7 @@
               return null;
             }
             // Always mark authenticated directly after successful credential exchange.
+            advanceAuthSignal();
             markAuthenticated(profile);
             return profile;
           })
@@ -7291,6 +7509,7 @@
     }
 
     markUnauthenticated({ emit: false });
+    attachAccountCheckListeners();
     bootstrapSession();
 
     return {
@@ -18023,8 +18242,13 @@
     /** @type {AccountNameView|null} */
     var nameView = null;
     var typingPause = null;
-    /** @type {{ name: string }|null} */
+    /**
+     * Each save keeps the account name that it replaces.
+     * @type {{ name: string, replacedName: string }|null}
+     */
     var runningSave = null;
+    /** @type {{ name: string, replacedName: string }|null} */
+    var failedSave = null;
     var isDraftRejected = false;
     var isFormRenewedDuringSave = false;
     var windowObject = global.window;
@@ -18068,6 +18292,15 @@
           !isFormRenewedDuringSave);
     }
 
+    /** Another form can save a newer name after a save of this editor failed. */
+    function isFailedSaveOutdated() {
+      if (failedSave?.name !== draftName || !isAccountSignedIn()) {
+        return false;
+      }
+      var accountName = readChosenAccountName(authController.state.profile);
+      return accountName !== failedSave.replacedName && accountName !== draftName;
+    }
+
     /** Saves the edit now, also when the same edit failed before. */
     function save() {
       global.clearTimeout(typingPause);
@@ -18090,8 +18323,12 @@
         reportNameState("error", ACCOUNT_NAME_REQUIRED_ERROR_CODE);
         return;
       }
-      var currentSave = { name: draftName };
+      var currentSave = {
+        name: draftName,
+        replacedName: readChosenAccountName(authController.state.profile),
+      };
       runningSave = currentSave;
+      failedSave = null;
       isFormRenewedDuringSave = false;
       reportNameState("loading", null);
       authController
@@ -18113,14 +18350,15 @@
               savedName = null;
             }
             isDraftRejected = isPermanentFailure(errorCode) && draftName === currentSave.name;
+            failedSave = currentSave;
             finishSave(currentSave, "error", errorCode);
           },
         );
     }
 
-    /** Saves the edit now unless it is already rejected. */
+    /** Saves the edit now unless it is already rejected or older than the account name. */
     function flush() {
-      if (!isDraftRejected) {
+      if (!isDraftRejected && !isFailedSaveOutdated()) {
         save();
       }
     }
@@ -18185,6 +18423,7 @@
       edit: function edit(value) {
         draftName = value.trim();
         isDraftRejected = false;
+        failedSave = null;
         if (!runningSave) {
           setNameState("ready", null);
         }

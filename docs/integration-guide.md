@@ -401,6 +401,37 @@ This also applies to a same-page fragment such as `#signed-out`.
 The shared controller clears its profile and invalidates previous authentication work after that logout completes.
 Applications can update their workspace through the shared unauthenticated event.
 
+### Account changes in another tab
+
+Browser tabs share one TAuth session. A sign-in or sign-out in one tab also changes the session of the other tabs.
+
+When the user returns to a page and it receives focus, its signed-in controller sends one `GET` request to `sessionPath`. It sends no other check until the page loses focus again. A frame inside the page that takes the focus also counts as a loss of focus. After a failed check, a restored connection also starts a check. A sign-in on a page that has no current check is also checked once.
+
+| Session | Result on the page |
+| --- | --- |
+| Same `user_id` | The page keeps its profile, its forms, and their input. The controller emits no event. |
+| Different `user_id` | The controller emits `mpr-ui:auth:authenticated` with the new profile. Account forms start again for the new user. |
+| HTTP 204 | The controller emits `mpr-ui:auth:unauthenticated`. |
+| Network error, HTTP 408, 425, 429, or 5xx | The user stays signed in, and the controller emits no event. |
+| Other HTTP error or an invalid profile | The user stays signed in, and the controller emits `mpr-ui:auth:error`. |
+
+After a failed check, the next return, connection, or account action repeats the check.
+
+The check requires the Web Locks API on the app origin.
+
+An account action waits for this check. A page without focus checks the session before each account action. If the user leaves the page or returns during the check, the action waits for a new check. The controller sends the action only when the session still belongs to the user who requested it. Otherwise it rejects the action with one of these codes:
+
+- `mpr-ui.auth.recovery_lifecycle_changed`: the session ended or belongs to a different user.
+- `mpr-ui.auth.session_recovery_failed` or `mpr-ui.auth.session_recovery_invalid_profile`: TAuth could not confirm the user.
+
+`mpr-ui:auth:authenticated` can follow another `mpr-ui:auth:authenticated` without a sign-out between them. Compare `user_id` in the profile, and replace all data of the previous user when it changes.
+
+The check has these limits:
+
+- A sign-in that another tab completes after the check, while this page has focus, is not visible to the page until the user leaves the page and returns.
+- A name that the user did not save can be lost when the page closes without focus or before a check succeeds, because the save must wait for the check.
+- Two auth owners on one page do not follow each other. After a new sign-in through one owner, an action through the other owner can run for the new user. Use one auth owner, and connect other elements to it through `auth-target`.
+
 ## Protected request contract
 
 App code must wait for `mpr-ui:auth:authenticated`. App code must then use `MPRUI.authenticatedFetch()` for each protected request.
@@ -461,7 +492,7 @@ The API emits these primary error codes for diagnostics:
 | `mpr-ui.auth.recovery_config_required` | The auth controller has no recovery scope. |
 | `mpr-ui.auth.recovery_storage_unavailable` | The app origin has no local storage access. |
 | `mpr-ui.auth.recovery_lock_unavailable` | The app origin has no Web Locks API. |
-| `mpr-ui.auth.session_recovery_failed` | The TAuth session request had a network or server error. |
+| `mpr-ui.auth.session_recovery_failed` | A TAuth session request for recovery or an account check failed. |
 | `mpr-ui.auth.session_recovery_invalid_profile` | TAuth returned an invalid authenticated profile. |
 | `mpr-ui.auth.mutation_replay_policy_invalid` | The mutation replay policy value is invalid. |
 | `mpr-ui.auth.request_invalid` | The Fetch API rejected the request input. |
@@ -544,7 +575,8 @@ The README records their publication status.
 18. After each redirect, confirm one session restore produces the ordinary authenticated profile event.
 19. For email navigation, check the local destination. On the form page, complete login, signup, verification, reset-start, and reset-complete through `<mpr-password-auth>`.
 20. If account management is enabled, complete change, link, unlink, and disable through `<mpr-account-panel>`.
-21. Confirm credentials and challenge tokens do not appear in attributes, events, storage, logs, diagnostics, or profiles.
+21. Sign in as a second user in another tab. Return to the first tab and confirm that it shows the second user and that the account forms contain no input of the first user.
+22. Confirm credentials and challenge tokens do not appear in attributes, events, storage, logs, diagnostics, or profiles.
 
 ## Troubleshooting
 

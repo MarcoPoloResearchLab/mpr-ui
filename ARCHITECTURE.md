@@ -112,6 +112,18 @@ All providers converge on the same events:
 
 Auth-bearing hosts reflect the current phase through `data-mpr-auth-status`. Authenticated hosts also reflect safe user identity fields used by the shared user menu. Credentials, provider tokens, password values, and challenge values are not reflected.
 
+### Account checks
+
+Browser tabs share one session cookie, so another tab can replace the signed-in user. The user must leave the page to do this. The controller therefore trusts its account only until the page loses focus.
+
+After that, the next return or account action sends one request to `sessionPath` inside the Web Lock that session recovery uses. A changed `user_id` goes through the ordinary authenticated event, and HTTP 204 goes through the ordinary unauthenticated event. An account action is sent only after TAuth confirms its requester. A failed check keeps the user signed in and the account unconfirmed.
+
+A check is valid only while the user stays on the page or away from it. The controller ignores a result that arrives after the user left or returned, and a waiting account action repeats the check.
+
+Only the page with focus starts a check on its own. Each check can renew the session, and concurrent renewals from several origins would end it.
+
+TAuth sends no browser message at sign-in, and sites on other origins can share its session. For these reasons the controller reads the session instead of listening for a message.
+
 ### Protected requests
 
 `MPRUI.authenticatedFetch()` sends the initial request with credentials. After HTTP 401 it coordinates one recovery request for the auth URL, tenant, and session path. Concurrent callers and browser tabs share that recovery through Web Locks and a generation record. The record contains result status only.

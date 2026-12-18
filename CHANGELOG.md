@@ -32,6 +32,7 @@
 - Updated Playwright to `1.61.1` and made the Node tooling module type explicit. Node 26 checks ran without loader warnings.
 
 ### Bug Fixes 🐛
+- Detected a user who signed in from another tab. A signed-in page now checks its session when the user returns to it, shows the new user, and resets its account forms. An account action is sent only after TAuth confirms that the session still belongs to its requester. A failed check does not sign the user out.
 - Rejected an account action result that belongs to a different account than the one that requested it.
 - Kept the typed input of account forms when the profile of the same account changes.
 - Updated lifecycle wrappers to use the public Gateway commands.

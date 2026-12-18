@@ -188,7 +188,7 @@ Required attributes:
 The `name-change` action shows the account name in one text field. The field is empty when the account name is the account email.
 It requires `auth.account.profilePath`. The panel saves the name after a typing pause, when the user leaves the field, and when the user presses Enter. It has no save button.
 The form shows its saving, saved, and failure states. One request runs at a time, and a newer edit is saved after it.
-A failed save keeps the edit. The panel saves it again on Enter, after the browser reconnects, or after the same user signs in again.
+A failed save keeps the edit. The panel saves it again on Enter, after the browser reconnects, or after the same user signs in again. If another form saved a different name after the failure, the panel sends the edit only on Enter or after a new edit.
 TAuth accepts names of 1 to 200 characters. The panel reports `mpr-ui.account.display_name_required` for an empty name and `invalid_display_name` for a name that TAuth rejects.
 The panel also sends an unsaved name when it is removed or when the user navigates to another page. On navigation, it sends the name even if another save is running. A removed panel emits no status events.
 Each saved name updates the shared profile, so the owning auth host emits `mpr-ui:auth:authenticated` again for the same `user_id`. Compare `user_id` before you load account data on that event.
@@ -208,6 +208,8 @@ To remove the Google method linked through the same controller during the curren
 The panel emits `mpr-ui:account-panel:submit` and `mpr-ui:account-panel:status`. Event details never contain the account name. The owning auth host emits `mpr-ui:account:updated`, `mpr-ui:account:challenge-issued`, or `mpr-ui:account:disabled` after a successful action. Account disable also clears the shared profile and emits the unauthenticated lifecycle.
 
 Each account action requires a current session. When TAuth rejects an expired session with an empty HTTP 401 response, the controller renews the session through `sessionPath` and repeats the action once for the same user. Set `sessionPath` to an endpoint that renews a session, such as `/auth/session`. When the session cannot be renewed, the panel shows its signed-out message.
+
+An account action runs only for the user that the page shows. The browser shares one session between tabs, so a sign-in in another tab can replace the user. After the user leaves the page, the controller checks the session before it sends an account action. If another user signed in, the panel sends nothing, discards the input, and shows its form for that user. See [account changes in another tab](integration-guide.md#account-changes-in-another-tab).
 
 When a Google account belongs to another account, the `google-link` panel states that conflict and reports the code `account_exists`.
 
