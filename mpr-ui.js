@@ -188,6 +188,8 @@
   ]);
   var AUTH_FORM_LABELS = Object.freeze({
     emailProvider: "Continue with email",
+    displayName: "Your name",
+    displayNameRequired: "Enter your name to create an account.",
     email: "Email",
     password: "Password",
     token: "Challenge token",
@@ -247,6 +249,8 @@
   var AUTH_FORM_COPY = Object.freeze({
     en: AUTH_FORM_LABELS,
     ru: Object.freeze({
+      "displayName": "Ваше имя",
+      "displayNameRequired": "Введите своё имя, чтобы создать аккаунт.",
       "email": "Электронная почта",
       "password": "Пароль",
       "token": "Код подтверждения",
@@ -303,6 +307,8 @@
       "emailProvider": "Продолжить с электронной почтой"
     }),
     bg: Object.freeze({
+      "displayName": "Вашето име",
+      "displayNameRequired": "Въведете името си, за да създадете акаунт.",
       "email": "Имейл",
       "password": "Парола",
       "token": "Код за потвърждение",
@@ -645,7 +651,7 @@
    * @typedef {{ passwordChangePath: string, passwordLinkStartPath: string, passwordLinkVerifyPath: string, googleLinkPath: string, unlinkPath: string, disablePath: string }} AccountAuthPathConfig
    * @typedef {"login"|"signup"|"verify-email"|"reset-start"|"reset-complete"|"invitation-complete"} PasswordAuthAction
    * @typedef {"password-change"|"password-link-start"|"password-link-verify"|"google-link"|"unlink"|"disable"} AccountAuthAction
-   * @typedef {{ email?: string, password?: string, token?: string }} PasswordActionRequest
+   * @typedef {{ displayName?: string, email?: string, password?: string, token?: string }} PasswordActionRequest
    * @typedef {{ currentPassword?: string, newPassword?: string, email?: string, password?: string, token?: string, credential?: string, nonceToken?: string, provider?: string, providerId?: string, retainGoogleLink?: boolean }} AccountActionRequest
    * @typedef {{ provider: "apple"|"google"|"password", providerId: string, label: string }} AccountIdentityOption
    * @typedef {{ action: PasswordAuthAction|AccountAuthAction, status: "authenticated"|"accepted"|"updated"|"disabled", expiresUnix?: number|null }} NormalizedAuthActionResult
@@ -6617,7 +6623,7 @@
             return {
               email: requireActionString(request, "email", "mpr-ui.auth.email_required"),
               password: requireNonemptyActionString(request, "password", "mpr-ui.auth.password_required"),
-              display_name: "",
+              display_name: requireActionString(request, "displayName", "mpr-ui.auth.display_name_required").trim(),
               avatar_url: "",
             };
           },
@@ -16850,6 +16856,7 @@
         title: labels.signupTitle,
         submit: labels.signupSubmit,
         fields: Object.freeze([
+          Object.freeze({ key: "displayName", label: labels.displayName, type: "text", autocomplete: "name", requiredMessage: labels.displayNameRequired }),
           Object.freeze({ key: "email", label: labels.email, type: "email", autocomplete: "email" }),
           Object.freeze({ key: "password", label: labels.password, type: "password", autocomplete: "new-password", secret: true }),
         ]),
@@ -17295,6 +17302,23 @@
     return { element: passwordField, input: inputElement, reveal: { button: button, setRevealed: setRevealed } };
   }
 
+  /**
+   * Shows a localized message when a required text field is empty or contains only whitespace.
+   * The submit button's click runs before the browser validates the form, so it also covers scripted values and a form reset.
+   * @param {HTMLInputElement} inputElement
+   * @param {string} requiredMessage
+   * @param {HTMLButtonElement} submitButton
+   * @returns {void}
+   */
+  function bindRequiredMessage(inputElement, requiredMessage, submitButton) {
+    function updateRequiredMessage() {
+      inputElement.setCustomValidity(inputElement.value.trim() === "" ? requiredMessage : "");
+    }
+    updateRequiredMessage();
+    inputElement.addEventListener("input", updateRequiredMessage);
+    submitButton.addEventListener("click", updateRequiredMessage);
+  }
+
   function createAuthForm(documentObject, definition, disabled, includeSubmitButton) {
     var formElement = documentObject.createElement("form");
     var titleElement = documentObject.createElement("h2");
@@ -17321,6 +17345,11 @@
       submitButton.type = "submit";
       submitButton.disabled = disabled;
       submitButton.textContent = definition.submit;
+      definition.fields.forEach(function bindAuthFieldRequiredMessage(fieldDefinition) {
+        if (fieldDefinition.requiredMessage) {
+          bindRequiredMessage(inputs[fieldDefinition.key], fieldDefinition.requiredMessage, submitButton);
+        }
+      });
       formElement.appendChild(submitButton);
     }
     statusElement.className = "mpr-auth-form__status";

@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Breaking Changes ⚠️
+- Required a name in the email sign-up form on every auth surface, in English, Russian, and Bulgarian. The request carries the trimmed name as `display_name`. A missing name fails with `mpr-ui.auth.display_name_required` before any request. Applications need no configuration. Tests that submit this form must fill the name field.
+
 ### Features ✨
 - Added the shared `theme-control` DSL for standalone and footer controls.
 - Required two named switch choices and four named quadrant choices.
@@ -54,6 +57,7 @@
 - Rejected credential callbacks that are missing an attempt nonce and surface nonce/GIS preparation failures through auth and header error events.
 
 ### Testing 🧪
+- Added unit and browser coverage for the required sign-up name in each surface and locale.
 - Replaced the `make ci` GitHub Actions workflow with the `Unit tests` workflow. It runs `make test` on a GitHub-hosted runner for every pull request and every push to `master`. `make ci` stays the final local gate.
 - Added browser acceptance for the owned email panel, account-creation request, mode changes, and compact viewport containment.
 - Added browser coverage for dropdown placement, section modes, focus return, closure behavior, events, and footer composition.

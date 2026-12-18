@@ -128,7 +128,12 @@ Required attributes:
 - `auth-config`: Applied by `mpr-ui-config.js`.
 - `auth-target`: Selector for the owning `<mpr-header>` or `<mpr-login-button>` when the form is not nested inside that auth surface.
 
-Optional `disabled` prevents input and submission. For `verify-email`, `reset-complete`, and `invitation-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain email values, passwords, or challenge tokens.
+Optional `disabled` prevents input and submission. For `verify-email`, `reset-complete`, and `invitation-complete`, `token-fragment-parameter="token"` reads the challenge from the URL fragment and removes it from browser history after the component takes ownership. The form exposes its current state through `data-mpr-password-auth-status`. It emits `mpr-ui:password-auth:submit` and `mpr-ui:password-auth:status`. Event details contain the mode, status, and stable error code only. They never contain names, email values, passwords, or challenge tokens.
+
+The `signup` form asks for a name, an email address, and a password. The name is required in every application and locale. There is no setting to hide it.
+The form sends the name without outer whitespace to TAuth as `display_name`.
+If the name is empty or contains only whitespace, the form shows a localized message and sends no request. The owning controller rejects the same input with `mpr-ui.auth.display_name_required`.
+The `password-link-start` form of `<mpr-account-panel>` does not ask for a name. TAuth keeps the existing account name.
 
 Set `hide-password-reset` on a standalone `mode="login"` form when the tenant offers password sign-in without password recovery.
 Set `auth.password.resetEnabled: false` to disable password recovery across the owning controller and its forms. The value must be a boolean. When omitted or `true`, the shared recovery actions remain available.

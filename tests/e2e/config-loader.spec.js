@@ -15,6 +15,7 @@ const F007_PROFILE = Object.freeze({
 });
 const F007_SECRET_VALUES = Object.freeze([
   'login-password-secret',
+  'Signup Reader',
   'signup-password-secret',
   'verify-token-secret',
   'reset-token-secret',
@@ -319,7 +320,7 @@ test.describe('Runtime configuration presentation ownership', () => {
     await mountF007Component(page, 'mpr-password-auth', 'mode', 'signup');
     await submitF007Form(
       page,
-      { Email: 'signup@example.com', Password: 'signup-password-secret' },
+      { 'Your name': 'Signup Reader', Email: 'signup@example.com', Password: 'signup-password-secret' },
       'Create account',
     );
     await mountF007Component(page, 'mpr-password-auth', 'mode', 'verify-email');
@@ -403,7 +404,7 @@ test.describe('Runtime configuration presentation ownership', () => {
     expect(requestByPath['/auth/password/signup'].body).toEqual({
       email: 'signup@example.com',
       password: 'signup-password-secret',
-      display_name: '',
+      display_name: 'Signup Reader',
       avatar_url: '',
     });
     expect(requestByPath['/auth/password/verify-email'].body).toEqual({

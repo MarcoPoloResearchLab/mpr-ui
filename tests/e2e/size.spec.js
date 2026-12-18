@@ -462,6 +462,7 @@ test.describe('Authentication provider control sizing', () => {
     const passwordAuth = emailPanel.locator('mpr-password-auth');
     await expect(passwordAuth).toHaveAttribute('mode', 'signup');
     await expect(emailPanel.getByRole('heading', { name: 'Create an account' })).toBeVisible();
+    await emailPanel.getByLabel('Your name', { exact: true }).fill('New User');
     await emailPanel.getByLabel('Email', { exact: true }).fill('new-user@example.com');
     await emailPanel.getByLabel('Password', { exact: true }).fill('signup-password-secret');
     await emailPanel.getByRole('button', { name: 'Create account' }).click();
@@ -470,7 +471,7 @@ test.describe('Authentication provider control sizing', () => {
       {
         email: 'new-user@example.com',
         password: 'signup-password-secret',
-        display_name: '',
+        display_name: 'New User',
         avatar_url: '',
       },
     ]);

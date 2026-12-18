@@ -168,6 +168,11 @@ function createDocumentStub() {
       element.styleSheet = null;
       element.onload = null;
       element.onerror = null;
+      element.value = '';
+      element.validationMessage = '';
+      element.setCustomValidity = function setCustomValidity(message) {
+        element.validationMessage = message;
+      };
       return element;
     },
     createTextNode: function createTextNode(text) {
@@ -6113,7 +6118,7 @@ test('F007: password auth modes submit through the owning controller without exp
   const normalizedOptions = library.createAuthOptions(authConfig);
   const modeCases = [
     { mode: 'login', values: { email: 'login@example.com', password: 'login-secret' } },
-    { mode: 'signup', values: { email: 'signup@example.com', password: 'signup-secret' } },
+    { mode: 'signup', values: { displayName: 'Signup Reader', email: 'signup@example.com', password: 'signup-secret' } },
     { mode: 'verify-email', values: { token: 'verification-secret' } },
     { mode: 'reset-start', values: { email: 'reset@example.com' } },
     { mode: 'reset-complete', values: { token: 'reset-token-secret', password: 'reset-secret' } },
@@ -6711,7 +6716,7 @@ test('F010: challenge results never expose server-returned tokens', async () => 
 
   const signupResult = await controller.performPasswordAction(
     'signup',
-    { email: 'signup@example.com', password: 'signup-password' },
+    { displayName: 'Signup Reader', email: 'signup@example.com', password: 'signup-password' },
     { includeChallengeToken: true },
   );
   const resetResult = await controller.performPasswordAction(
@@ -7096,7 +7101,7 @@ test('password action boundaries preserve every nonempty password exactly across
   const passwordCases = [' ', '\t', '\u00a0\u2003', 'x', ' e\u0301🔐é '];
   const actionCases = [
     { method: 'performPasswordAction', action: 'login', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
-    { method: 'performPasswordAction', action: 'signup', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
+    { method: 'performPasswordAction', action: 'signup', fields: [['password', 'password']], request: { displayName: 'Exact Reader', email: 'exact@example.test' } },
     { method: 'performPasswordAction', action: 'reset-complete', fields: [['password', 'password']], request: { token: 'exact-reset-token' } },
     { method: 'performPasswordAction', action: 'invitation-complete', fields: [['password', 'password']], request: { token: 'exact-invitation-token' } },
     { method: 'performAccountAction', action: 'password-link-start', fields: [['password', 'password']], request: { email: 'exact@example.test' } },
@@ -7130,7 +7135,7 @@ test('password action boundaries preserve every nonempty password exactly across
 test('password action boundaries reject empty or nonstring passwords and retain token and email validation', async () => {
   const actionCases = [
     { method: 'performPasswordAction', action: 'login', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
-    { method: 'performPasswordAction', action: 'signup', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
+    { method: 'performPasswordAction', action: 'signup', request: { displayName: 'Exact Reader', email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
     { method: 'performPasswordAction', action: 'reset-complete', request: { token: 'reset-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
     { method: 'performPasswordAction', action: 'invitation-complete', request: { token: 'invitation-token' }, field: 'password', code: 'mpr-ui.auth.password_required' },
     { method: 'performAccountAction', action: 'password-link-start', request: { email: 'exact@example.test' }, field: 'password', code: 'mpr-ui.auth.password_required' },
@@ -7158,6 +7163,81 @@ test('password action boundaries reject empty or nonstring passwords and retain 
   }
   assert.deepEqual(requests, []);
   controller.destroy();
+});
+
+test('signup sends the trimmed name and rejects a missing name before contacting TAuth', async () => {
+  resetEnvironment();
+  const library = loadLibrary();
+  const requests = [];
+  global.fetch = async function captureSignup(url, options) {
+    requests.push({ path: new URL(String(url), 'https://auth.example.test').pathname, body: JSON.parse(options.body) });
+    return { ok: true, status: 202, json: async () => ({ status: 'accepted', expires_unix: 12345 }) };
+  };
+  const controller = library.createAuthHeader(
+    createStubNode({ supportsEvents: true, attributes: true }),
+    createPasswordAccountAuthConfig(),
+  );
+  const credentials = { email: 'signup@example.test', password: 'signup-secret' };
+  for (const displayName of [undefined, null, 0, '', ' ', '\t\u00a0\u2003\n']) {
+    await assert.rejects(
+      controller.performPasswordAction('signup', { ...credentials, displayName }),
+      { code: 'mpr-ui.auth.display_name_required' },
+    );
+  }
+  assert.deepEqual(requests, []);
+
+  await controller.performPasswordAction('signup', { ...credentials, displayName: ' \u00a0Мария Anne O’Neil\t' });
+  controller.setAuthenticatedForTesting({ user_id: 'named-account', user_email: 'signup@example.test' });
+  await controller.performAccountAction('password-link-start', credentials);
+  assert.deepEqual(requests, [
+    { path: '/auth/password/signup', body: { ...credentials, display_name: 'Мария Anne O’Neil', avatar_url: '' } },
+    { path: '/auth/account/password/link/start', body: { ...credentials, display_name: '', avatar_url: '' } },
+  ]);
+  controller.destroy();
+});
+
+test('the sign-up name field carries a localized required message that follows its value', () => {
+  for (const copy of [
+    { locale: 'en', label: 'Your name', missing: 'Enter your name to create an account.' },
+    { locale: 'ru', label: 'Ваше имя', missing: 'Введите своё имя, чтобы создать аккаунт.' },
+    { locale: 'bg', label: 'Вашето име', missing: 'Въведете името си, за да създадете акаунт.' },
+  ]) {
+    resetEnvironment();
+    const library = loadLibrary();
+    const PasswordAuthElement = global.customElements.get('mpr-password-auth');
+    const authConfig = createPasswordAccountAuthConfig();
+    const element = attachChildTreeApi(attachHostApi(new PasswordAuthElement(), new Map()));
+    element.ownerDocument = global.document;
+    element.__authControllerOverride = {
+      host: createStubNode({ supportsEvents: true }),
+      state: { status: 'unauthenticated', profile: null, options: library.createAuthOptions(authConfig) },
+      performPasswordAction() { throw new Error('Unexpected password action'); },
+      performAccountAction() { throw new Error('Unexpected account action'); },
+    };
+    element.setAttribute('mode', 'signup');
+    element.setAttribute('locale', copy.locale);
+    element.setAttribute('auth-config', JSON.stringify(authConfig));
+    element.connectedCallback();
+
+    const nodes = walkStubTree(element);
+    const nameInput = nodes.find((node) => node.name === 'displayName');
+    const nameLabel = nodes.find((node) => node.tagName === 'LABEL' && node.children.includes(nameInput));
+    const submitButton = nodes.find((node) => node.tagName === 'BUTTON' && node.type === 'submit');
+    assert.equal(nameLabel.children[0].textContent, copy.label);
+    assert.equal(nameInput.required, true);
+    assert.equal(nameInput.autocomplete, 'name');
+    assert.equal(nameInput.validationMessage, copy.missing);
+
+    nameInput.value = 'Named Reader';
+    nameInput.dispatchEvent({ type: 'input' });
+    assert.equal(nameInput.validationMessage, '');
+    nameInput.value = ' \t ';
+    submitButton.dispatchEvent({ type: 'click' });
+    assert.equal(nameInput.validationMessage, copy.missing);
+    nameInput.value = 'Named Reader';
+    submitButton.dispatchEvent({ type: 'click' });
+    assert.equal(nameInput.validationMessage, '');
+  }
 });
 
 test('password policy violations preserve their typed code and user-facing service message only', async () => {

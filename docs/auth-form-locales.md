@@ -11,7 +11,7 @@ To select a form language, set `locale` on the form or an ancestor.
 The attribute changes presentation only.
 It does not change the tenant, endpoints, authentication owner, or session.
 
-The locale controls field labels, form titles, tabs, navigation, and form status messages.
+The locale controls field labels, form titles, tabs, navigation, form status messages, and the message for a missing sign-up name.
 A change to the nearest `locale` attribute updates the dependent controls.
 A locale change removes the previous form and its secrets.
 Existing request and lifecycle events retain their current shapes.

@@ -255,6 +255,8 @@ Each button is a 40 px square on a white background. The gap is at least 5 px. I
 
 Use `<mpr-password-auth>` for public password flows. Set one explicit `mode`: `login`, `signup`, `verify-email`, `reset-start`, `reset-complete`, or `invitation-complete`.
 
+The `signup` form requires a name, an email address, and a password, also in the email panel of `<mpr-header>` and `<mpr-login-button>`. No configuration is necessary. In application browser tests, fill the name field before you submit the form, and expect its trimmed value in `display_name`.
+
 For a reset email link, serve the tenant's configured reset page with `mode="reset-complete"` and `token-fragment-parameter="token"`. The form consumes the fragment, keeps its token in private memory, and renders the new password field. After completion, use the normal authenticated lifecycle to open the application. TAuth owns recovery policy and email delivery. Manual-code reset forms omit the fragment attribute and expose their challenge-code field.
 
 ```html
