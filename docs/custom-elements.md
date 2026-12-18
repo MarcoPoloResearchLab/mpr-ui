@@ -190,6 +190,10 @@ To remove the Google method linked through the same controller during the curren
 
 The panel emits `mpr-ui:account-panel:submit` and `mpr-ui:account-panel:status`. The owning auth host emits `mpr-ui:account:updated`, `mpr-ui:account:challenge-issued`, or `mpr-ui:account:disabled` after a successful action. Account disable also clears the shared profile and emits the unauthenticated lifecycle.
 
+Each account action requires a current session. When TAuth rejects an expired session with an empty HTTP 401 response, the controller renews the session through `sessionPath` and repeats the action once for the same user. Set `sessionPath` to an endpoint that renews a session, such as `/auth/session`. When the session cannot be renewed, the panel shows its signed-out message.
+
+When a Google account belongs to another account, the `google-link` panel states that conflict and reports the code `account_exists`.
+
 The `google-link` action renders the official Google Identity Services button.
 The panel requests a TAuth nonce before it renders the button. It refreshes the
 nonce while the panel remains connected. Google returns the ID token to the

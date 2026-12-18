@@ -156,6 +156,7 @@
     "token-fragment-parameter";
   var AUTH_FORM_STYLE_ID = "mpr-ui-auth-form-styles";
   var PASSWORD_POLICY_VIOLATION_ERROR_CODE = "password_policy_violation";
+  var ACCOUNT_EXISTS_ERROR_CODE = "account_exists";
   var INVITATION_COMPLETE_MODE = "invitation-complete";
   var PASSWORD_RESET_START_MODE = "reset-start";
   var PASSWORD_RESET_COMPLETE_MODE = "reset-complete";
@@ -230,6 +231,7 @@
     passwordLinkVerifyTitle: "Verify email sign-in",
     passwordLinkVerifySubmit: "Link password",
     googleLinkTitle: "Add Google sign-in",
+    googleLinkConflict: "This sign-in method belongs to another account.",
     unlinkTitle: "Remove a sign-in method",
     unlinkSubmit: "Remove identity",
     disableTitle: "Disable account",
@@ -288,6 +290,7 @@
       "passwordLinkVerifyTitle": "Подтвердить вход по почте",
       "passwordLinkVerifySubmit": "Привязать пароль",
       "googleLinkTitle": "Добавить вход через Google",
+      "googleLinkConflict": "Этот способ входа принадлежит другому аккаунту.",
       "unlinkTitle": "Удалить способ входа",
       "unlinkSubmit": "Удалить способ входа",
       "disableTitle": "Отключить аккаунт",
@@ -343,6 +346,7 @@
       "passwordLinkVerifyTitle": "Потвърждаване на входа с имейл",
       "passwordLinkVerifySubmit": "Свързване на парола",
       "googleLinkTitle": "Добавяне на вход с Google",
+      "googleLinkConflict": "Този начин на вход принадлежи на друг акаунт.",
       "unlinkTitle": "Премахване на начин на вход",
       "unlinkSubmit": "Премахване на начина на вход",
       "disableTitle": "Деактивиране на акаунта",
@@ -6400,8 +6404,27 @@
       });
     }
 
-    function postTAuthAction(path, requestBody, failureCode, acceptsNoContent) {
-      var requestLifecycleVersion = lifecycleVersion;
+    /**
+     * TAuth rejects an expired session with an empty HTTP 401 before it reads the action.
+     * A rejected proof, such as a wrong password, returns an error code in the body.
+     * @param {Response} response
+     * @returns {Promise<boolean>}
+     */
+    function isExpiredSessionResponse(response) {
+      if (response.status !== 401) {
+        return Promise.resolve(false);
+      }
+      return response.clone().text().then(function hasNoErrorCode(body) {
+        return body === "";
+      });
+    }
+
+    /**
+     * @param {string} path
+     * @param {object|null} requestBody
+     * @returns {Promise<Response>}
+     */
+    function sendTAuthAction(path, requestBody) {
       configureTenantId();
       if (typeof global.fetch !== "function") {
         return Promise.reject(
@@ -6419,46 +6442,100 @@
           "X-Requested-With": REQUESTED_WITH_HEADER,
         }),
         body: requestBody === null ? undefined : JSON.stringify(requestBody),
-      }).then(function parseTAuthActionResponse(response) {
-        return readTAuthActionPayload(
-          response,
-          failureCode,
-          acceptsNoContent,
-        ).then(function validateTAuthActionResponse(payload) {
-          requireCurrentAuthRecoveryLifecycle(requestLifecycleVersion);
-          if (!response.ok) {
-            var responseCode =
-              payload && typeof payload.error === "string"
-                ? payload.error
-                : failureCode;
-            if (responseCode === PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
-              var hasPolicyMessage =
-                typeof payload.message === "string" && payload.message.trim().length > 0;
-              var policyError = createTAuthActionError(
-                responseCode,
-                hasPolicyMessage ? payload.message : AUTH_FORM_LABELS.passwordPolicyViolation,
-                response.status,
-              );
-              if (hasPolicyMessage) {
-                Object.defineProperty(policyError, "hasPasswordPolicyMessage", { value: true });
-              }
-              throw policyError;
+      });
+    }
+
+    function postTAuthAction(path, requestBody, failureCode) {
+      var requestLifecycleVersion = lifecycleVersion;
+      return sendTAuthAction(path, requestBody).then(function readActionResponse(response) {
+        return readTAuthActionResult(response, failureCode, false, requestLifecycleVersion);
+      });
+    }
+
+    /**
+     * Account actions require a session. An expired session is renewed once before the
+     * action is repeated for the same user.
+     */
+    function postAccountAction(path, requestBody, failureCode, acceptsNoContent) {
+      var requestLifecycleVersion = lifecycleVersion;
+      var accountUserId = state.profile?.user_id;
+      return sendTAuthAction(path, requestBody)
+        .then(function renewExpiredSession(response) {
+          return isExpiredSessionResponse(response).then(function recoverSession(isExpired) {
+            if (!isExpired) {
+              return response;
             }
-            throw createTAuthActionError(
-              responseCode,
-              "TAuth action failed",
-              response.status,
-            );
-          }
-          if (!acceptsNoContent && (!payload || typeof payload !== "object")) {
-            throw createTAuthActionError(
-              failureCode,
-              "TAuth action returned an invalid payload",
-              response.status,
-            );
-          }
-          return payload;
+            return recoverSessionAfterUnauthorized(
+              captureAuthRecoveryGeneration(options),
+              requestLifecycleVersion,
+            ).then(function repeatAccountAction(result) {
+              if (result.status !== "authenticated") {
+                return response;
+              }
+              if (state.profile?.user_id !== accountUserId) {
+                throw createAuthRecoveryError(
+                  AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+                  "The renewed session belongs to a different account",
+                );
+              }
+              return sendTAuthAction(path, requestBody);
+            });
+          });
+        })
+        .then(function readActionResponse(response) {
+          return readTAuthActionResult(
+            response,
+            failureCode,
+            acceptsNoContent,
+            requestLifecycleVersion,
+          );
         });
+    }
+
+    function readTAuthActionResult(
+      response,
+      failureCode,
+      acceptsNoContent,
+      requestLifecycleVersion,
+    ) {
+      return readTAuthActionPayload(
+        response,
+        failureCode,
+        acceptsNoContent,
+      ).then(function validateTAuthActionResponse(payload) {
+        requireCurrentAuthRecoveryLifecycle(requestLifecycleVersion);
+        if (!response.ok) {
+          var responseCode =
+            payload && typeof payload.error === "string"
+              ? payload.error
+              : failureCode;
+          if (responseCode === PASSWORD_POLICY_VIOLATION_ERROR_CODE) {
+            var hasPolicyMessage =
+              typeof payload.message === "string" && payload.message.trim().length > 0;
+            var policyError = createTAuthActionError(
+              responseCode,
+              hasPolicyMessage ? payload.message : AUTH_FORM_LABELS.passwordPolicyViolation,
+              response.status,
+            );
+            if (hasPolicyMessage) {
+              Object.defineProperty(policyError, "hasPasswordPolicyMessage", { value: true });
+            }
+            throw policyError;
+          }
+          throw createTAuthActionError(
+            responseCode,
+            "TAuth action failed",
+            response.status,
+          );
+        }
+        if (!acceptsNoContent && (!payload || typeof payload !== "object")) {
+          throw createTAuthActionError(
+            failureCode,
+            "TAuth action returned an invalid payload",
+            response.status,
+          );
+        }
+        return payload;
       });
     }
 
@@ -6494,7 +6571,6 @@
         options.password.invitationPreviewPath,
         { token: requireActionString({ token: token }, "token", "mpr-ui.auth.challenge_required") },
         failureCode,
-        false,
       );
       if (
         Object.keys(payload).length !== 1 ||
@@ -6622,7 +6698,6 @@
         definition.path,
         requestBody,
         definition.failureCode,
-        false,
       ).then(function applyPasswordAction(payload) {
         if (definition.profile) {
           markAuthenticated(payload);
@@ -6785,7 +6860,7 @@
         requestBody.provider === AUTH_PROVIDER_IDS.GOOGLE && requestBody.provider_id === recentGoogle.providerId;
       var changedGoogleLink = pendingGoogleLink || (removesRecentLink ? recentGoogle : null);
       var accountActionLifecycle = lifecycleVersion;
-      return postTAuthAction(
+      return postAccountAction(
         definition.path,
         requestBody,
         definition.failureCode,
@@ -17468,6 +17543,18 @@
     return error.hasPasswordPolicyMessage ? error.message : labels.passwordPolicyViolation;
   }
 
+  /**
+   * @param {AccountAuthAction} action
+   * @param {MprUiError|null|undefined} error
+   * @param {{ failure: string, googleLinkConflict: string, passwordPolicyViolation: string }} labels
+   * @returns {string}
+   */
+  function accountActionFailureMessage(action, error, labels) {
+    return action === "google-link" && error?.code === ACCOUNT_EXISTS_ERROR_CODE
+      ? labels.googleLinkConflict
+      : authActionFailureMessage(error, labels);
+  }
+
   function setAuthFormStatus(formElements, status, message, disabled) {
     formElements.form.setAttribute("data-status", status);
     formElements.statusElement.textContent = message;
@@ -17838,7 +17925,7 @@
           this.__accountProviderActionCleanup = null;
           this.__accountAuthTarget = null;
           this.__accountAttempt = 0;
-          this.__accountPendingUnlinkUserId = null;
+          this.__accountPendingUserId = null;
           this.__accountAuthEventHandler = this.__handleAccountAuthEvent.bind(this);
         }
         static get observedAttributes() {
@@ -17862,7 +17949,7 @@
         destroy() {
           disconnectAuthFormLocaleObserver(this);
           this.__accountAttempt += 1;
-          this.__accountPendingUnlinkUserId = null;
+          this.__accountPendingUserId = null;
           challengeTokenForms.delete(this);
           this.__detachAccountAuthEvents();
           if (this.__accountForm && this.__accountSubmitHandler) {
@@ -17878,10 +17965,10 @@
         }
         __handleAccountAuthEvent(event) {
           if (
-            this.__accountPendingUnlinkUserId !== null &&
+            this.__accountPendingUserId !== null &&
             (event.type === ACCOUNT_UPDATED_EVENT ||
               (event.type === AUTHENTICATED_EVENT &&
-                event.detail?.profile?.user_id === this.__accountPendingUnlinkUserId))
+                event.detail?.profile?.user_id === this.__accountPendingUserId))
           ) {
             return;
           }
@@ -17927,7 +18014,7 @@
           }
           observeAuthFormLocale(this);
           this.__accountAttempt += 1;
-          this.__accountPendingUnlinkUserId = null;
+          this.__accountPendingUserId = null;
           if (this.__accountForm && this.__accountSubmitHandler) {
             this.__accountForm.removeEventListener("submit", this.__accountSubmitHandler);
           }
@@ -18024,6 +18111,7 @@
             if (currentAttempt !== accountElement.__accountAttempt) {
               return;
             }
+            accountElement.__accountPendingUserId = null;
             if (unlinkGoogleLink) {
               accountElement.__renderAccountPanel();
             } else {
@@ -18046,7 +18134,7 @@
             if (currentAttempt !== accountElement.__accountAttempt) {
               return;
             }
-            accountElement.__accountPendingUnlinkUserId = null;
+            accountElement.__accountPendingUserId = null;
             var errorCode =
               error && error.code
                 ? error.code
@@ -18054,7 +18142,7 @@
             setAuthFormStatus(
               formElements,
               "error",
-              authActionFailureMessage(error, authContext.labels),
+              accountActionFailureMessage(action, error, authContext.labels),
               hostDisabled,
             );
             accountElement.setAttribute("data-mpr-account-panel-error", errorCode);
@@ -18113,6 +18201,7 @@
                   if (currentAttempt !== accountElement.__accountAttempt) {
                     return;
                   }
+                  accountElement.__accountPendingUserId = authContext.controller.state.profile.user_id;
                   setAuthFormStatus(
                     formElements,
                     "loading",
@@ -18192,9 +18281,7 @@
               return;
             }
             clearAuthFormSecrets(definition, formElements.inputs);
-            if (unlinkGoogleLink) {
-              accountElement.__accountPendingUnlinkUserId = unlinkGoogleLink.userId;
-            }
+            accountElement.__accountPendingUserId = authContext.controller.state.profile.user_id;
             setAuthFormStatus(
               formElements,
               "loading",
