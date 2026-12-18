@@ -160,6 +160,10 @@ function createDocumentStub() {
     },
     body: bodyElement,
     documentElement: documentElement,
+    hidden: false,
+    hasFocus: function hasFocus() {
+      return true;
+    },
     createElement: function createElement(tagName) {
       const element = createStubNode({ attributes: true, supportsEvents: true });
       element.id = '';
@@ -417,6 +421,8 @@ function resetEnvironment() {
 
 function loadLibrary() {
   require(bundlePath);
+  // The bundle installs its namespace on a window that exists while it loads.
+  global.window = createWindowEventTargetStub();
   return global.MPRUI;
 }
 
