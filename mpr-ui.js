@@ -395,7 +395,6 @@
 
   var normalizedAuthOptions = new WeakSet();
   var REQUESTED_WITH_HEADER = "XMLHttpRequest";
-  var TAUTH_RUNTIME_SESSION_PATH = "/auth/session";
   var AUTH_RESTORE_HINT_PREFIX = "tauth.restore.v1:";
   var AUTH_RECOVERY_RECORD_PREFIX = "mpr-ui.auth.recovery.v2:";
   var AUTH_RECOVERY_LOCK_PREFIX = "mpr-ui:auth:recovery:v2:";
@@ -412,7 +411,8 @@
   var AUTH_SESSION_REQUEST_TIMEOUT_MS = 30000;
   var AUTH_MUTATION_REPLAY_POLICY = "authorization-before-domain-work";
   var TAUTH_POST_TRANSPORT = Object.freeze({ method: "POST" });
-  var TAUTH_SIGN_IN_TRANSPORT = Object.freeze({ method: "POST", replacesSession: true });
+  // These actions replace or end the session, so they need the recovery lock.
+  var TAUTH_SESSION_CHANGE_TRANSPORT = Object.freeze({ method: "POST", replacesSession: true });
   // The browser finishes a name save that starts while the user leaves the page.
   var TAUTH_PROFILE_TRANSPORT = Object.freeze({ method: "PATCH", keepalive: true });
   var AUTH_SESSION_RETRY_POLICY = Object.freeze({
@@ -420,7 +420,6 @@
     maximumDelayMs: 5000,
     multiplier: 2,
   });
-  var AUTH_BOOTSTRAP_RESTORE_IF_HINTED = "restore-if-hinted";
   var authSessionRecoveryPromises = Object.create(null);
   var AUTH_CONTROLLER_STATUS = Object.freeze({
     BOOTSTRAPPING: "bootstrapping",
@@ -1254,13 +1253,6 @@
     return tauthUrl + path;
   }
 
-  function shouldFallbackToFetch(error) {
-    if (!error || typeof error.message !== "string") {
-      return false;
-    }
-    return error.message.indexOf("tauth.missing_base_url") !== -1;
-  }
-
   function withTenantHeaderValue(tenantId, headers) {
     var combined = Object.assign({}, headers || {});
     var normalizedTenantId = normalizeTenantId(tenantId);
@@ -1346,13 +1338,6 @@
       authOptions &&
         typeof authOptions.sessionPath === "string" &&
         authOptions.sessionPath.trim(),
-    );
-  }
-
-  function usesDefaultAuthSessionPath(authOptions) {
-    return (
-      authOptions &&
-      authOptions.sessionPath === TAUTH_RUNTIME_SESSION_PATH
     );
   }
 
@@ -1900,14 +1885,12 @@
 
   /**
    * Reads the profile of the current session once. The session endpoint can renew the
-   * session, so this request shares the Web Lock of session recovery.
+   * session, so the caller must hold the Web Lock of session recovery.
    * @param {AuthOptions} authOptions
    * @returns {Promise<object|null>} null after the session ended
    */
-  async function requestAuthSessionCheck(authOptions) {
-    var result = await runInsideAuthRecoveryLock(authOptions, function readSessionInsideWebLock() {
-      return requestAuthSessionRecovery(authOptions);
-    });
+  async function readAuthSession(authOptions) {
+    var result = await requestAuthSessionRecovery(authOptions);
     if (result.status === "error") {
       throw createAuthRecoveryError(
         result.code,
@@ -2053,30 +2036,6 @@
       });
   }
 
-  function requestCurrentProfileFromRuntime(authOptions, isProfileNeeded) {
-    if (!usesDefaultAuthSessionPath(authOptions)) {
-      return requestCurrentProfileWithFetch(authOptions, isProfileNeeded);
-    }
-    if (typeof global.getCurrentUser === "function") {
-      var helperResult = global.getCurrentUser();
-      if (helperResult && typeof helperResult.then === "function") {
-        return helperResult.then(function (profile) {
-          if (profile) {
-            return profile;
-          }
-          return null;
-        }).catch(function (error) {
-          if (!shouldFallbackToFetch(error)) {
-            throw error;
-          }
-          return requestCurrentProfileWithFetch(authOptions, isProfileNeeded);
-        });
-      }
-      return helperResult;
-    }
-    return requestCurrentProfileWithFetch(authOptions, isProfileNeeded);
-  }
-
   function performLogoutRequestWithFetch(authOptions) {
     if (!global.fetch) {
       return Promise.reject(new Error("fetch is required to log out"));
@@ -2100,22 +2059,6 @@
           return null;
         });
     });
-  }
-
-  function performLogoutFromRuntime(authOptions) {
-    if (typeof global.logout === "function") {
-      var helperResult = global.logout();
-      if (helperResult && typeof helperResult.then === "function") {
-        return helperResult.catch(function (error) {
-          if (shouldFallbackToFetch(error)) {
-            return performLogoutRequestWithFetch(authOptions);
-          }
-          throw error;
-        });
-      }
-      return helperResult;
-    }
-    return performLogoutRequestWithFetch(authOptions);
   }
 
   function matchesTagName(node, tagNames) {
@@ -2227,7 +2170,6 @@
   var USER_MENU_CUSTOM_AVATAR_ERROR_CODE = "mpr-ui.user.missing_custom_avatar";
   var USER_MENU_AUTH_TARGET_ERROR_CODE = "mpr-ui.user.invalid_auth_target";
   var USER_MENU_ITEMS_ERROR_CODE = "mpr-ui.user.invalid_menu_items";
-  var USER_MENU_TAUTH_MISSING_ERROR_CODE = "mpr-ui.user.tauth_missing";
   var USER_MENU_PROFILE_ERROR_CODE = "mpr-ui.user.invalid_profile";
   var USER_MENU_LOGOUT_FAILED_ERROR_CODE = "mpr-ui.user.logout_failed";
   var USER_MENU_GENERIC_ERROR_CODE = "mpr-ui.user.error";
@@ -5861,7 +5803,6 @@
       profile: null,
       options: options,
     };
-    var pendingProfile = null;
     var hasEmittedUnauthenticated = false;
     var lastAuthenticatedSignature = null;
     /** @type {{ controller: AbortController, promise: Promise<string> } | null} */
@@ -5922,30 +5863,6 @@
       throw createAuthTenantIdChangeError(options.tenantId, nextOptions.tenantId);
     }
 
-    function configureTenantId() {
-      if (typeof global.setAuthTenantId === "function") {
-        global.setAuthTenantId(options.tenantId);
-      }
-    }
-
-    function resolveAuthBaseUrl() {
-      if (typeof options.tauthUrl === "string") {
-        var trimmedBaseUrl = options.tauthUrl.trim();
-        if (trimmedBaseUrl) {
-          return trimmedBaseUrl;
-        }
-      }
-      if (
-        global.location &&
-        typeof global.location.origin === "string" &&
-        global.location.origin.trim() &&
-        global.location.origin !== "null"
-      ) {
-        return global.location.origin;
-      }
-      return "";
-    }
-
     function withTenantHeader(headers) {
       return withTenantHeaderValue(options.tenantId, headers);
     }
@@ -5972,11 +5889,7 @@
     }
 
     function attachSessionSyncListeners() {
-      if (
-        !hasConfiguredAuthSessionPath(options) ||
-        (typeof global.initAuthClient === "function" &&
-          usesDefaultAuthSessionPath(options))
-      ) {
+      if (!hasConfiguredAuthSessionPath(options)) {
         return;
       }
       if (
@@ -6088,17 +6001,31 @@
       global.document.removeEventListener("visibilitychange", handlePageVisibilityChange);
     }
 
+    /** @returns {Promise<string|null>} the user ID of the session, or null after it ended */
+    function checkAccount() {
+      var checkedOptions = options;
+      return accountCheck || applyAccountCheck(
+        runInsideAuthRecoveryLock(checkedOptions, async function readUnconfirmedSession() {
+          // An account action can confirm the account while this check waits for the lock.
+          return isAccountConfirmed ? state.profile : readAuthSession(checkedOptions);
+        }),
+      );
+    }
+
+    /** The running check can wait for the same lock, so the lock holder reads the session itself. */
+    function checkAccountInsideLock() {
+      return applyAccountCheck(readAuthSession(options));
+    }
+
     /**
-     * Reads the session and publishes a changed user.
+     * Publishes a changed user.
+     * @param {Promise<object|null>} sessionRead
      * @returns {Promise<string|null>} the user ID of the session, or null after it ended
      */
-    function checkAccount() {
-      if (accountCheck) {
-        return accountCheck;
-      }
+    function applyAccountCheck(sessionRead) {
       var isCurrentAuthSignal = captureAuthSignal();
-      var currentCheck = requestAuthSessionCheck(options)
-        .then(function applyAccountCheck(profile) {
+      var currentCheck = sessionRead
+        .then(function publishSessionUser(profile) {
           if (isCurrentAuthSignal() && state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED) {
             if (accountCheck === currentCheck) {
               isAccountConfirmed = true;
@@ -6187,21 +6114,6 @@
         });
     }
 
-    /** @param {AbortSignal} signal */
-    async function requestNonceOnce(signal) {
-      configureTenantId();
-      if (typeof global.requestNonce === "function") {
-        try {
-          return await global.requestNonce(signal);
-        } catch (error) {
-          if (!shouldFallbackToFetch(error)) {
-            throw error;
-          }
-        }
-      }
-      return requestNonceTokenWithFetch(signal);
-    }
-
     /**
      * @param {number} baseDelay
      * @param {AbortSignal} signal
@@ -6240,7 +6152,7 @@
               throw signal.reason;
             }
             try {
-              return await requestNonceOnce(signal);
+              return await requestNonceTokenWithFetch(signal);
             } catch (error) {
               if (signal.aborted) {
                 throw signal.reason;
@@ -6485,36 +6397,13 @@
 
     function requestCurrentProfile() {
       var requestLifecycleVersion = lifecycleVersion;
-      configureTenantId();
-      return requestCurrentProfileFromRuntime(options, function isProfileNeeded() {
+      return requestCurrentProfileWithFetch(options, function isProfileNeeded() {
         return (
           isCurrentLifecycleVersion(requestLifecycleVersion) &&
           state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED &&
           !isSignInRunning()
         );
       });
-    }
-
-    function handleAuthenticatedCallback(profile) {
-      if (isDestroyed) {
-        return;
-      }
-      advanceAuthSignal();
-      var resolvedProfile = profile || pendingProfile || null;
-      if (profile && pendingProfile) {
-        resolvedProfile = Object.assign({}, pendingProfile, profile);
-      }
-      pendingProfile = null;
-      markAuthenticated(resolvedProfile);
-    }
-
-    function handleUnauthenticatedCallback() {
-      if (isDestroyed || (redirectAttempt && !state.profile)) {
-        return;
-      }
-      advanceAuthSignal();
-      pendingProfile = null;
-      markUnauthenticated();
     }
 
     /** A session check must not end a running sign-in or replace its user. */
@@ -6534,10 +6423,12 @@
       ) {
         updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING);
       }
-      configureTenantId();
       attachSessionSyncListeners();
       function runBootstrapAttempt(attempt) {
-        if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
+        if (
+          !isCurrentLifecycleVersion(currentLifecycleVersion) ||
+          state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED
+        ) {
           return Promise.resolve();
         }
         if (isSignInRunning()) {
@@ -6545,34 +6436,7 @@
           return retryBootstrap(attempt);
         }
         var bootstrapAuthSignalVersion = authSignalVersion;
-        var bootstrapPromise = Promise.resolve();
-        if (
-          typeof global.initAuthClient === "function" &&
-          usesDefaultAuthSessionPath(options)
-        ) {
-          var resolvedBaseUrl = resolveAuthBaseUrl();
-          bootstrapPromise = Promise.resolve(
-            global.initAuthClient({
-              baseUrl: resolvedBaseUrl,
-              bootstrapMode: AUTH_BOOTSTRAP_RESTORE_IF_HINTED,
-              tenantId: options.tenantId,
-              onAuthenticated: handleAuthenticatedCallback,
-              onUnauthenticated: handleUnauthenticatedCallback,
-            }),
-          );
-        }
-        return bootstrapPromise.then(function reconcileCurrentProfile() {
-          if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
-            return null;
-          }
-          if (
-            authSignalVersion !== bootstrapAuthSignalVersion ||
-            state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED
-          ) {
-            return null;
-          }
-          return requestCurrentProfile();
-        })
+        return requestCurrentProfile()
         .then(function applyRecoveredProfile(profile) {
           if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
             return;
@@ -6624,9 +6488,7 @@
       }
       function retryBootstrap(attempt) {
         return waitForAuthSessionRetry(attempt).then(function repeatBootstrapAttempt() {
-          return state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED
-            ? undefined
-            : runBootstrapAttempt(attempt + 1);
+          return runBootstrapAttempt(attempt + 1);
         });
       }
       return runBootstrapAttempt(0).then(function finalizeBootstrapSession() {
@@ -6676,20 +6538,6 @@
       }
       if (!nonceToken) {
         return Promise.reject(new Error("mpr-ui.auth.missing_nonce"));
-      }
-      configureTenantId();
-      if (typeof global.exchangeGoogleCredential === "function") {
-        return Promise.resolve(
-          global.exchangeGoogleCredential({
-            credential: credential,
-            nonceToken: nonceToken,
-          }),
-        ).catch(function (error) {
-          if (shouldFallbackToFetch(error)) {
-            return exchangeCredentialWithFetch(credential, nonceToken);
-          }
-          throw error;
-        });
       }
       return exchangeCredentialWithFetch(credential, nonceToken);
     }
@@ -6769,18 +6617,9 @@
      * @param {string} path
      * @param {object|null} requestBody
      * @param {{ method: string, keepalive?: boolean, replacesSession?: boolean }} transport
-     * @returns {Promise<Response>}
+     * @returns {() => Promise<Response>} sends the action with the options of this moment
      */
-    function sendTAuthAction(path, requestBody, transport) {
-      configureTenantId();
-      if (typeof global.fetch !== "function") {
-        return Promise.reject(
-          createTAuthActionError(
-            "mpr-ui.auth.fetch_unavailable",
-            "TAuth actions require the Fetch API",
-          ),
-        );
-      }
+    function prepareTAuthAction(path, requestBody, transport) {
       var actionUrl = joinUrl(options.tauthUrl, path);
       var requestInit = {
         method: transport.method,
@@ -6792,17 +6631,26 @@
         }),
         body: requestBody === null ? undefined : JSON.stringify(requestBody),
       };
-      if (!transport.replacesSession) {
-        return global.fetch(actionUrl, requestInit);
-      }
-      return sendSessionChange(options, function sendSessionAction() {
-        return fetchWithTimeLimit(actionUrl, requestInit);
-      });
+      return function sendTAuthAction() {
+        if (typeof global.fetch !== "function") {
+          return Promise.reject(
+            createTAuthActionError(
+              "mpr-ui.auth.fetch_unavailable",
+              "TAuth actions require the Fetch API",
+            ),
+          );
+        }
+        return transport.replacesSession
+          ? fetchWithTimeLimit(actionUrl, requestInit)
+          : global.fetch(actionUrl, requestInit);
+      };
     }
 
     function postTAuthAction(path, requestBody, failureCode, transport) {
       var requestLifecycleVersion = lifecycleVersion;
-      return sendTAuthAction(path, requestBody, transport).then(function readActionResponse(response) {
+      var sendAction = prepareTAuthAction(path, requestBody, transport);
+      var sentAction = transport.replacesSession ? sendSessionChange(options, sendAction) : sendAction();
+      return sentAction.then(function readActionResponse(response) {
         return readTAuthActionResult(response, failureCode, false, requestLifecycleVersion);
       });
     }
@@ -6816,31 +6664,54 @@
       }
     }
 
+    function requireRequesterLifecycle(requester) {
+      if (!isCurrentLifecycleVersion(requester.lifecycleVersion)) {
+        throw createAuthRecoveryError(
+          AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
+          "Account action belongs to an obsolete auth controller lifecycle",
+        );
+      }
+    }
+
     /**
      * Sends an account request only while the session belongs to the user who requested it.
      * A confirmed account sends without delay, so a save also leaves with a closing page.
      * The check is repeated when the user leaves the page or returns while the request waits.
-     * @param {string} path
-     * @param {object|null} requestBody
-     * @param {{ method: string, keepalive?: boolean }} transport
+     * @param {() => Promise<Response>} sendRequest
      * @param {{ userId: string, lifecycleVersion: number }} requester
+     * @param {() => Promise<string|null>} checkSessionUser
      * @returns {Promise<Response>}
      */
-    async function sendAccountRequest(path, requestBody, transport, requester) {
+    async function sendForRequester(sendRequest, requester, checkSessionUser) {
       var sessionUserId;
       var checkedPagePeriod;
       do {
+        requireRequesterLifecycle(requester);
         checkedPagePeriod = pagePeriod;
-        sessionUserId = isAccountConfirmed ? state.profile?.user_id : await checkAccount();
-        if (!isCurrentLifecycleVersion(requester.lifecycleVersion)) {
-          throw createAuthRecoveryError(
-            AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE,
-            "Account action belongs to an obsolete auth controller lifecycle",
-          );
-        }
+        sessionUserId = isAccountConfirmed ? state.profile?.user_id : await checkSessionUser();
       } while (checkedPagePeriod !== pagePeriod);
+      requireRequesterLifecycle(requester);
       requireAccountUser(sessionUserId, requester.userId);
-      return sendTAuthAction(path, requestBody, transport);
+      return sendRequest();
+    }
+
+    /**
+     * An action that replaces or ends the session holds the recovery lock from the check of
+     * its requester to its answer, so no other tab can change the account in between.
+     * @param {string} path
+     * @param {object|null} requestBody
+     * @param {{ method: string, keepalive?: boolean, replacesSession?: boolean }} transport
+     * @param {{ userId: string, lifecycleVersion: number }} requester
+     * @returns {Promise<Response>}
+     */
+    function sendAccountRequest(path, requestBody, transport, requester) {
+      var sendRequest = prepareTAuthAction(path, requestBody, transport);
+      return transport.replacesSession
+        ? runInsideAuthRecoveryLock(
+            options,
+            sendForRequester.bind(null, sendRequest, requester, checkAccountInsideLock),
+          )
+        : sendForRequester(sendRequest, requester, checkAccount);
     }
 
     /**
@@ -7084,7 +6955,7 @@
         definition.path,
         requestBody,
         definition.failureCode,
-        definition.profile ? TAUTH_SIGN_IN_TRANSPORT : TAUTH_POST_TRANSPORT,
+        definition.profile ? TAUTH_SESSION_CHANGE_TRANSPORT : TAUTH_POST_TRANSPORT,
       ).then(function applyPasswordAction(payload) {
         if (definition.profile) {
           advanceAuthSignal();
@@ -7166,6 +7037,7 @@
               ),
             };
           },
+          transport: TAUTH_SESSION_CHANGE_TRANSPORT,
           challenge: false,
           failureCode: "mpr-ui.account.password_change_failed",
         },
@@ -7219,6 +7091,7 @@
               provider_id: requireActionString(request, "providerId", "mpr-ui.account.provider_id_required"),
             };
           },
+          transport: TAUTH_SESSION_CHANGE_TRANSPORT,
           challenge: false,
           failureCode: "mpr-ui.account.unlink_failed",
         },
@@ -7227,6 +7100,7 @@
           body: function createDisableBody() {
             return null;
           },
+          transport: TAUTH_SESSION_CHANGE_TRANSPORT,
           challenge: false,
           disable: true,
           failureCode: "mpr-ui.account.disable_failed",
@@ -7538,7 +7412,6 @@
       detachSessionSyncListeners();
       options = nextOptions;
       state.options = options;
-      pendingProfile = null;
       hasCompletedInitialBootstrap = false;
       markUnauthenticated({ emit: false });
       bootstrapSession();
@@ -7548,7 +7421,6 @@
     function destroy() {
       isDestroyed = true;
       invalidateAuthLifecycle();
-      pendingProfile = null;
       detachSessionSyncListeners();
       detachAccountCheckListeners();
       // A panel that is removed together with this controller still sends its unsaved edit.
@@ -7557,13 +7429,8 @@
       setAttributeOrRemove(rootElement, "data-mpr-auth-status", null);
     }
 
-    function performLogoutWithFetch() {
-      return performLogoutRequestWithFetch(options);
-    }
-
     function performLogout() {
-      configureTenantId();
-      return performLogoutFromRuntime(options).catch(function () {
+      return performLogoutRequestWithFetch(options).catch(function () {
         return null;
       });
     }
@@ -7611,7 +7478,6 @@
     function completeLogout() {
       invalidateAuthLifecycle();
       clearAuthRestoreHint(options);
-      pendingProfile = null;
       markUnauthenticated();
     }
 
@@ -7619,12 +7485,8 @@
       invalidateAuthLifecycle();
       return performLogout().then(function () {
         clearAuthRestoreHint(options);
-        pendingProfile = null;
         markUnauthenticated();
-        if (typeof global.initAuthClient !== "function") {
-          return null;
-        }
-        return bootstrapSession();
+        return null;
       });
     }
 
@@ -10870,32 +10732,6 @@
       return global.window.location;
     }
     return null;
-  }
-
-  function requestTauthProfile(config, isProfileNeeded) {
-    if (!config) {
-      throw createUserMenuError(
-        USER_MENU_TAUTH_MISSING_ERROR_CODE,
-        "User menu auth configuration is required",
-      );
-    }
-    return requestCurrentProfileFromRuntime(config.auth, isProfileNeeded);
-  }
-
-  function requestTauthLogout(config) {
-    if (!config) {
-      throw createUserMenuError(
-        USER_MENU_TAUTH_MISSING_ERROR_CODE,
-        "User menu auth configuration is required",
-      );
-    }
-    return performLogoutFromRuntime(config.auth);
-  }
-
-  function configureAuthTenant(tenantId) {
-    if (typeof global.setAuthTenantId === "function") {
-      global.setAuthTenantId(tenantId);
-    }
   }
 
   function applyUserMenuStatus(hostElement, status) {
@@ -19708,37 +19544,25 @@
             return;
           }
           var currentConfig = this.__userMenuConfig;
-          configureAuthTenant(currentConfig.tenantId);
-          var profileResult;
-          try {
-            profileResult = requestTauthProfile(
-              currentConfig,
-              function isProfileNeeded() {
-                return this.__userMenuConfig === currentConfig;
+          requestCurrentProfileWithFetch(
+            currentConfig.auth,
+            function isProfileNeeded() {
+              return this.__userMenuConfig === currentConfig;
+            }.bind(this),
+          )
+            .then(
+              function handleProfile(profile) {
+                if (this.__userMenuConfig !== currentConfig) {
+                  return;
+                }
+                this.__setProfile(profile, "tauth");
+              }.bind(this),
+            )
+            .catch(
+              function handleProfileError(error) {
+                reportUserMenuError(this, error);
               }.bind(this),
             );
-          } catch (error) {
-            reportUserMenuError(this, error);
-            return;
-          }
-          if (profileResult && typeof profileResult.then === "function") {
-            profileResult
-              .then(
-                function handleProfile(profile) {
-                  if (this.__userMenuConfig !== currentConfig) {
-                    return;
-                  }
-                  this.__setProfile(profile, "tauth");
-                }.bind(this),
-              )
-              .catch(
-                function handleProfileError(error) {
-                  reportUserMenuError(this, error);
-                }.bind(this),
-              );
-            return;
-          }
-          this.__setProfile(profileResult, "tauth");
         }
         __handleAuthEvent(eventObject) {
           if (!this.__userMenuConfig) {
@@ -19881,15 +19705,7 @@
           if (!config) {
             return;
           }
-          configureAuthTenant(config.tenantId);
           this.__setMenuOpen(false, "logout");
-          var logoutResult;
-          try {
-            logoutResult = requestTauthLogout(config);
-          } catch (error) {
-            this.__reportLogoutFailure(error);
-            return;
-          }
           var handleLogoutSuccess = function handleLogoutSuccess() {
             this.__setProfile(null, "logout");
             dispatchEvent(this, "mpr-user:logout", {
@@ -19915,11 +19731,9 @@
             }
             this.__reportLogoutFailure(errorObject);
           }.bind(this);
-          if (logoutResult && typeof logoutResult.then === "function") {
-            logoutResult.then(handleLogoutSuccess).catch(handleLogoutFailure);
-            return;
-          }
-          handleLogoutSuccess();
+          performLogoutRequestWithFetch(config.auth)
+            .then(handleLogoutSuccess)
+            .catch(handleLogoutFailure);
         }
         __reportLogoutFailure(error) {
           reportUserMenuError(this, error);
