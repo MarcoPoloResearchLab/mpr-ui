@@ -116,7 +116,11 @@ Auth-bearing hosts reflect the current phase through `data-mpr-auth-status`. Aut
 
 A page load reads the session only when a restore hint exists. This request can renew the session, and TAuth accepts each refresh token once. A second use of the same token ends the sign-in in every tab. The request therefore runs inside the Web Lock that session recovery uses. The TAuth browser client uses the same lock.
 
-A page that waits for the lock sends its request with the renewed cookies. It reads the hint again first, because another tab can end the session during the wait. Retries after a temporary failure start outside the lock, so other tabs can continue.
+A page that waits for the lock sends its request with the renewed cookies. It reads the hint again first, because another tab can end the session during the wait. It sends no request after a sign-out, or after a sign-in supplied the profile. A running sign-in delays session restore, so an earlier account cannot replace the new one.
+
+The wait for the lock ends after 10 seconds, and a request inside the lock ends after 30 seconds. Session restore treats both results as temporary failures. Retries after a temporary failure start outside the lock, so other tabs can continue.
+
+Logout, Google credential exchange, and the password actions that sign in a user also use the lock. Otherwise the late answer to a session request in another tab could replace their cookies. These requests come from the user, so the controller sends them without the lock when the wait ends or the Web Locks API is missing.
 
 A Web Lock applies to one origin. Pages on different origins that share a session can still renew it at the same time.
 
