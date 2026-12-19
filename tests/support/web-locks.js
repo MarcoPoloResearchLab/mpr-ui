@@ -1,6 +1,8 @@
 // @ts-check
 'use strict';
 
+const { createDeferred } = require('./deferred');
+
 /** Starts a new task after every promise callback that is ready. */
 const startTask = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -42,9 +44,9 @@ function createLockManager() {
      * @returns {() => Promise<void>}
      */
     holdInAnotherTab(name) {
-      const holder = Promise.withResolvers();
+      const holder = createDeferred();
       this.request(name, () => holder.promise);
-      return () => { holder.resolve(undefined); return settle(); };
+      return () => { holder.resolve(); return settle(); };
     },
     /** Tells whether another tab can get the lock now. @param {string} name */
     async isFree(name) {

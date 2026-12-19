@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
+const { createDeferred } = require('./support/deferred');
 
 const bundlePath = join(__dirname, '..', 'mpr-ui.js');
 
@@ -1795,7 +1796,7 @@ test('createAuthHeader ignores an in-flight credential exchange after tauth-url 
     avatar_url: 'https://cdn.example.com/dorothy.png',
     user_email: 'dorothy@example.com',
   };
-  const exchange = Promise.withResolvers();
+  const exchange = createDeferred();
   const requests = installTAuthService({ '/auth/login': exchange.promise });
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
@@ -2560,7 +2561,7 @@ test('MU-432: mpr-header ignores a recovered profile after a sign-out', async ()
     avatar_url: 'https://cdn.example.com/grace.png',
     user_email: 'grace@example.com',
   };
-  const recovery = Promise.withResolvers();
+  const recovery = createDeferred();
   const requests = installTAuthService({ '/auth/session': recovery.promise, '/auth/logout': null });
   global.google = {
     accounts: {
@@ -2626,8 +2627,8 @@ test('MU-434: createAuthHeader reflects pending auth states on the host element'
     avatar_url: 'https://cdn.example.com/katherine.png',
     user_email: 'katherine@example.com',
   };
-  const restoredSession = Promise.withResolvers();
-  const exchange = Promise.withResolvers();
+  const restoredSession = createDeferred();
+  const exchange = createDeferred();
   installTAuthService({ '/auth/session': restoredSession.promise, '/auth/login': exchange.promise });
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
@@ -2881,7 +2882,7 @@ test('MU-434: mpr-header holds the auth transition screen until the configured a
     avatar_url: 'https://cdn.example.com/annie.png',
     user_email: 'annie@example.com',
   };
-  const exchange = Promise.withResolvers();
+  const exchange = createDeferred();
   installTAuthService({ '/auth/google': exchange.promise });
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
@@ -2992,7 +2993,7 @@ test('mpr-header redirects after sign-in and holds the auth transition while nav
     avatar_url: 'https://cdn.example.com/mary.png',
     user_email: 'mary@example.com',
   };
-  const exchange = Promise.withResolvers();
+  const exchange = createDeferred();
   installTAuthService({ '/auth/google': exchange.promise });
   const locationCalls = [];
   global.location = {
@@ -4819,7 +4820,7 @@ test('F016: a Google nonce response leaves a pending Apple redirect disabled', a
   resetEnvironment();
   global.location = { origin: 'https://app.example.test', assign() {} };
   installStorageStub();
-  const nonce = Promise.withResolvers();
+  const nonce = createDeferred();
   installTAuthService({ '/auth/nonce': nonce.promise });
   global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
   loadLibrary();
