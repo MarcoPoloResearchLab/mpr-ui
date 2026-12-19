@@ -405,10 +405,14 @@
     "mpr-ui.auth.recovery_lock_unavailable";
   var AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE =
     "mpr-ui.auth.session_recovery_failed";
-  // Another tab can hold the recovery lock during a long service failure.
-  var AUTH_SESSION_CHECK_LOCK_TIMEOUT_MS = 10000;
+  // Another tab can hold the recovery lock while it waits for a slow answer.
+  var AUTH_RECOVERY_LOCK_TIMEOUT_MS = 10000;
+  // A request without an answer must not keep the recovery lock from other tabs. The limit
+  // is long, because a page that stops a renewal too early loses the renewed session.
+  var AUTH_SESSION_REQUEST_TIMEOUT_MS = 30000;
   var AUTH_MUTATION_REPLAY_POLICY = "authorization-before-domain-work";
   var TAUTH_POST_TRANSPORT = Object.freeze({ method: "POST" });
+  var TAUTH_SIGN_IN_TRANSPORT = Object.freeze({ method: "POST", replacesSession: true });
   // The browser finishes a name save that starts while the user leaves the page.
   var TAUTH_PROFILE_TRANSPORT = Object.freeze({ method: "PATCH", keepalive: true });
   var AUTH_SESSION_RETRY_POLICY = Object.freeze({
@@ -1648,6 +1652,76 @@
   }
 
   /**
+   * Runs an operation inside the Web Lock of session recovery. The wait for the lock has a limit.
+   * @template T
+   * @param {AuthOptions} authOptions
+   * @param {() => Promise<T>} operation
+   * @returns {Promise<T>}
+   */
+  async function runInsideAuthRecoveryLock(authOptions, operation) {
+    var lockManager = requireAuthRecoveryLocks();
+    var hasLock = false;
+    try {
+      return await lockManager.request(
+        AUTH_RECOVERY_LOCK_PREFIX + authRecoveryScope(authOptions),
+        { signal: global.AbortSignal.timeout(AUTH_RECOVERY_LOCK_TIMEOUT_MS) },
+        function runWithRecoveryLock() {
+          hasLock = true;
+          return operation();
+        },
+      );
+    } catch (error) {
+      if (hasLock) {
+        throw error;
+      }
+      throw createAuthRecoveryError(
+        AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
+        "The session request could not get the recovery lock: " + error.message,
+      );
+    }
+  }
+
+  /**
+   * Sends a request that replaces or ends the session. It waits for the session request of
+   * another tab, whose late answer would otherwise replace the new cookies. The user asked
+   * for this request, so it is also sent without the lock.
+   * @template T
+   * @param {AuthOptions} authOptions
+   * @param {() => Promise<T>} sendRequest
+   * @returns {Promise<T>}
+   */
+  async function sendSessionChange(authOptions, sendRequest) {
+    /** @type {Promise<T>|null} */
+    var sentRequest = null;
+    try {
+      await runInsideAuthRecoveryLock(authOptions, function sendInsideWebLock() {
+        sentRequest = sendRequest();
+        return sentRequest;
+      });
+    } catch {
+      // The result of a sent request, also a failure, is returned below.
+    }
+    return sentRequest || sendRequest();
+  }
+
+  /**
+   * Sends a request that holds the recovery lock.
+   * @param {string} url
+   * @param {RequestInit} requestInit
+   * @returns {Promise<Response>}
+   */
+  function fetchWithTimeLimit(url, requestInit) {
+    return global
+      .fetch(url, Object.assign({}, requestInit, {
+        signal: global.AbortSignal.timeout(AUTH_SESSION_REQUEST_TIMEOUT_MS),
+      }))
+      .catch(function reportRequestFailure(error) {
+        // The numeric `code` of a `DOMException` is not an mpr-ui error code.
+        throw error.name === "TimeoutError" ? new Error(error.message) : error;
+      });
+  }
+
+  /**
    * @param {Storage} storage
    * @param {string} recordKey
    * @returns {AuthRecoveryRecord|null}
@@ -1735,14 +1809,13 @@
         code: AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
       });
     }
-    return global
-      .fetch(joinUrl(authOptions.tauthUrl, authOptions.sessionPath), {
-        method: "GET",
-        credentials: "include",
-        headers: withTenantHeaderValue(authOptions.tenantId, {
-          "X-Requested-With": REQUESTED_WITH_HEADER,
-        }),
-      })
+    return fetchWithTimeLimit(joinUrl(authOptions.tauthUrl, authOptions.sessionPath), {
+      method: "GET",
+      credentials: "include",
+      headers: withTenantHeaderValue(authOptions.tenantId, {
+        "X-Requested-With": REQUESTED_WITH_HEADER,
+      }),
+    })
       .then(
         /**
          * @param {Response} response
@@ -1806,8 +1879,9 @@
       );
   }
 
-  function requestAuthSessionRecoveryUntilSettled(authOptions, attempt) {
-    return requestAuthSessionRecovery(authOptions).then(function (result) {
+  /** Each attempt takes the recovery lock again, so other tabs can continue between attempts. */
+  function requestAuthSessionRecoveryUntilSettled(requestRecovery, attempt) {
+    return requestRecovery().then(function (result) {
       if (result.status !== "error") {
         return result;
       }
@@ -1819,7 +1893,7 @@
         );
       }
       return waitForAuthSessionRetry(attempt).then(function retryRecovery() {
-        return requestAuthSessionRecoveryUntilSettled(authOptions, attempt + 1);
+        return requestAuthSessionRecoveryUntilSettled(requestRecovery, attempt + 1);
       });
     });
   }
@@ -1831,23 +1905,9 @@
    * @returns {Promise<object|null>} null after the session ended
    */
   async function requestAuthSessionCheck(authOptions) {
-    var lockManager = requireAuthRecoveryLocks();
-    var lockName = AUTH_RECOVERY_LOCK_PREFIX + authRecoveryScope(authOptions);
-    var result;
-    try {
-      result = await lockManager.request(
-        lockName,
-        { signal: global.AbortSignal.timeout(AUTH_SESSION_CHECK_LOCK_TIMEOUT_MS) },
-        function readSessionInsideWebLock() {
-          return requestAuthSessionRecovery(authOptions);
-        },
-      );
-    } catch (error) {
-      throw createAuthRecoveryError(
-        AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE,
-        "The session check could not get the recovery lock: " + error.message,
-      );
-    }
+    var result = await runInsideAuthRecoveryLock(authOptions, function readSessionInsideWebLock() {
+      return requestAuthSessionRecovery(authOptions);
+    });
     if (result.status === "error") {
       throw createAuthRecoveryError(
         result.code,
@@ -1893,38 +1953,43 @@
       var storage = requireAuthRecoveryStorage();
       var lockManager = requireAuthRecoveryLocks();
       var recordKey = AUTH_RECOVERY_RECORD_PREFIX + scope;
-      return lockManager.request(
-        AUTH_RECOVERY_LOCK_PREFIX + scope,
-        function runRecoveryInsideWebLock() {
-          var currentRecord = readAuthRecoveryRecord(storage, recordKey);
-          if (
-            currentRecord &&
-            currentRecord.generation > observedRecovery.generation
-          ) {
-            return authRecoveryResultFromRecord(currentRecord);
-          }
-          var nextGeneration = currentRecord
-            ? currentRecord.generation + 1
-            : 1;
-          return requestAuthSessionRecoveryUntilSettled(authOptions, 0).then(
-            function publishAuthSessionRecovery(result) {
-              /** @type {AuthRecoveryRecord} */
-              var nextRecord = {
-                generation: nextGeneration,
-                status: result.status,
-              };
-              if (result.code) {
-                nextRecord.code = result.code;
-              }
-              if (typeof result.responseStatus === "number") {
-                nextRecord.responseStatus = result.responseStatus;
-              }
-              writeAuthRecoveryRecord(storage, recordKey, nextRecord);
-              return result;
-            },
-          );
-        },
-      );
+      return requestAuthSessionRecoveryUntilSettled(function requestRecovery() {
+        return lockManager.request(
+          AUTH_RECOVERY_LOCK_PREFIX + scope,
+          function runRecoveryInsideWebLock() {
+            var currentRecord = readAuthRecoveryRecord(storage, recordKey);
+            if (
+              currentRecord &&
+              currentRecord.generation > observedRecovery.generation
+            ) {
+              return authRecoveryResultFromRecord(currentRecord);
+            }
+            var nextGeneration = currentRecord
+              ? currentRecord.generation + 1
+              : 1;
+            return requestAuthSessionRecovery(authOptions).then(
+              function publishAuthSessionRecovery(result) {
+                if (result.status === "error") {
+                  return result;
+                }
+                /** @type {AuthRecoveryRecord} */
+                var nextRecord = {
+                  generation: nextGeneration,
+                  status: result.status,
+                };
+                if (result.code) {
+                  nextRecord.code = result.code;
+                }
+                if (typeof result.responseStatus === "number") {
+                  nextRecord.responseStatus = result.responseStatus;
+                }
+                writeAuthRecoveryRecord(storage, recordKey, nextRecord);
+                return result;
+              },
+            );
+          },
+        );
+      }, 0);
     });
     authSessionRecoveryPromises[scope] = recoveryPromise.finally(
       function releaseAuthSessionRecoveryPromise() {
@@ -1938,33 +2003,32 @@
    * Restores the profile of a page that has a restore hint. The session endpoint can renew
    * the session, so this request shares the Web Lock of session recovery.
    * @param {AuthOptions} authOptions
-   * @returns {Promise<object|null>} null without a session
+   * @param {() => boolean} isProfileNeeded tells whether the caller still waits for the profile
+   * @returns {Promise<object|null>} null without a session, or when nothing needs the profile
    */
-  async function requestCurrentProfileWithFetch(authOptions) {
+  async function requestCurrentProfileWithFetch(authOptions, isProfileNeeded) {
     if (!hasAuthRestoreHint(authOptions)) {
       return null;
     }
-    return requireAuthRecoveryLocks().request(
-      AUTH_RECOVERY_LOCK_PREFIX + authRecoveryScope(authOptions),
-      function restoreProfileInsideWebLock() {
-        // Another tab can end the session while this page waits for the lock.
-        return hasAuthRestoreHint(authOptions) ? fetchCurrentProfile(authOptions) : null;
-      },
-    );
+    return runInsideAuthRecoveryLock(authOptions, async function restoreProfileInsideWebLock() {
+      // The session or the need for it can end while this page waits for the lock.
+      return hasAuthRestoreHint(authOptions) && isProfileNeeded()
+        ? fetchCurrentProfile(authOptions)
+        : null;
+    });
   }
 
   function fetchCurrentProfile(authOptions) {
     if (!global.fetch) {
       return Promise.reject(new Error("fetch is required to load auth profile"));
     }
-    return global
-      .fetch(joinUrl(authOptions.tauthUrl, authOptions.sessionPath), {
-        method: "GET",
-        credentials: "include",
-        headers: withTenantHeaderValue(authOptions.tenantId, {
-          "X-Requested-With": REQUESTED_WITH_HEADER,
-        }),
-      })
+    return fetchWithTimeLimit(joinUrl(authOptions.tauthUrl, authOptions.sessionPath), {
+      method: "GET",
+      credentials: "include",
+      headers: withTenantHeaderValue(authOptions.tenantId, {
+        "X-Requested-With": REQUESTED_WITH_HEADER,
+      }),
+    })
       .then(function (response) {
         if (!response) {
           throw new Error("invalid response from session endpoint");
@@ -1989,9 +2053,9 @@
       });
   }
 
-  function requestCurrentProfileFromRuntime(authOptions) {
+  function requestCurrentProfileFromRuntime(authOptions, isProfileNeeded) {
     if (!usesDefaultAuthSessionPath(authOptions)) {
-      return requestCurrentProfileWithFetch(authOptions);
+      return requestCurrentProfileWithFetch(authOptions, isProfileNeeded);
     }
     if (typeof global.getCurrentUser === "function") {
       var helperResult = global.getCurrentUser();
@@ -2005,36 +2069,37 @@
           if (!shouldFallbackToFetch(error)) {
             throw error;
           }
-          return requestCurrentProfileWithFetch(authOptions);
+          return requestCurrentProfileWithFetch(authOptions, isProfileNeeded);
         });
       }
       return helperResult;
     }
-    return requestCurrentProfileWithFetch(authOptions);
+    return requestCurrentProfileWithFetch(authOptions, isProfileNeeded);
   }
 
   function performLogoutRequestWithFetch(authOptions) {
     if (!global.fetch) {
       return Promise.reject(new Error("fetch is required to log out"));
     }
-    return global
-      .fetch(joinUrl(authOptions.tauthUrl, authOptions.logoutPath), {
+    return sendSessionChange(authOptions, function sendLogout() {
+      return fetchWithTimeLimit(joinUrl(authOptions.tauthUrl, authOptions.logoutPath), {
         method: "POST",
         credentials: "include",
         headers: withTenantHeaderValue(authOptions.tenantId, {
           "X-Requested-With": REQUESTED_WITH_HEADER,
         }),
       })
-      .then(function (response) {
-        if (!response) {
-          throw new Error("invalid response from logout endpoint");
-        }
-        if (!response.ok) {
-          throw createStatusError("logout failed", response);
-        }
-        clearAuthRestoreHint(authOptions);
-        return null;
-      });
+        .then(function (response) {
+          if (!response) {
+            throw new Error("invalid response from logout endpoint");
+          }
+          if (!response.ok) {
+            throw createStatusError("logout failed", response);
+          }
+          clearAuthRestoreHint(authOptions);
+          return null;
+        });
+    });
   }
 
   function performLogoutFromRuntime(authOptions) {
@@ -6419,8 +6484,15 @@
     }
 
     function requestCurrentProfile() {
+      var requestLifecycleVersion = lifecycleVersion;
       configureTenantId();
-      return requestCurrentProfileFromRuntime(options);
+      return requestCurrentProfileFromRuntime(options, function isProfileNeeded() {
+        return (
+          isCurrentLifecycleVersion(requestLifecycleVersion) &&
+          state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED &&
+          !isSignInRunning()
+        );
+      });
     }
 
     function handleAuthenticatedCallback(profile) {
@@ -6445,7 +6517,7 @@
       markUnauthenticated();
     }
 
-    /** A session check without a result must not end a sign-in that is still running. */
+    /** A session check must not end a running sign-in or replace its user. */
     function isSignInRunning() {
       return state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATING;
     }
@@ -6467,6 +6539,10 @@
       function runBootstrapAttempt(attempt) {
         if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
           return Promise.resolve();
+        }
+        if (isSignInRunning()) {
+          // The check runs after the sign-in, because a failed sign-in keeps the old session.
+          return retryBootstrap(attempt);
         }
         var bootstrapAuthSignalVersion = authSignalVersion;
         var bootstrapPromise = Promise.resolve();
@@ -6507,11 +6583,11 @@
           ) {
             return;
           }
+          if (isSignInRunning()) {
+            return retryBootstrap(attempt);
+          }
           if (profile) {
             markAuthenticated(profile);
-            return;
-          }
-          if (isSignInRunning()) {
             return;
           }
           markUnauthenticated({ emit: false });
@@ -6543,9 +6619,14 @@
               source: "session-verification",
             });
           }
-          return waitForAuthSessionRetry(attempt).then(function retryBootstrap() {
-            return runBootstrapAttempt(attempt + 1);
-          });
+          return retryBootstrap(attempt);
+        });
+      }
+      function retryBootstrap(attempt) {
+        return waitForAuthSessionRetry(attempt).then(function repeatBootstrapAttempt() {
+          return state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED
+            ? undefined
+            : runBootstrapAttempt(attempt + 1);
         });
       }
       return runBootstrapAttempt(0).then(function finalizeBootstrapSession() {
@@ -6562,16 +6643,19 @@
         google_id_token: credential,
         nonce_token: nonceToken,
       });
-      return global
-        .fetch(joinUrl(options.tauthUrl, googleProvider.loginPath), {
-          method: "POST",
-          credentials: "include",
-          headers: withTenantHeader({
-            "Content-Type": "application/json",
-            "X-Requested-With": "XMLHttpRequest",
-          }),
-          body: payload,
-        })
+      var exchangeUrl = joinUrl(options.tauthUrl, googleProvider.loginPath);
+      var requestInit = {
+        method: "POST",
+        credentials: "include",
+        headers: withTenantHeader({
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        }),
+        body: payload,
+      };
+      return sendSessionChange(options, function sendCredential() {
+        return fetchWithTimeLimit(exchangeUrl, requestInit);
+      })
         .then(function (response) {
           if (!response || typeof response.json !== "function") {
             throw new Error("invalid response from credential exchange");
@@ -6684,7 +6768,7 @@
     /**
      * @param {string} path
      * @param {object|null} requestBody
-     * @param {{ method: string, keepalive?: boolean }} transport
+     * @param {{ method: string, keepalive?: boolean, replacesSession?: boolean }} transport
      * @returns {Promise<Response>}
      */
     function sendTAuthAction(path, requestBody, transport) {
@@ -6697,7 +6781,8 @@
           ),
         );
       }
-      return global.fetch(joinUrl(options.tauthUrl, path), {
+      var actionUrl = joinUrl(options.tauthUrl, path);
+      var requestInit = {
         method: transport.method,
         keepalive: transport.keepalive === true,
         credentials: "include",
@@ -6706,12 +6791,18 @@
           "X-Requested-With": REQUESTED_WITH_HEADER,
         }),
         body: requestBody === null ? undefined : JSON.stringify(requestBody),
+      };
+      if (!transport.replacesSession) {
+        return global.fetch(actionUrl, requestInit);
+      }
+      return sendSessionChange(options, function sendSessionAction() {
+        return fetchWithTimeLimit(actionUrl, requestInit);
       });
     }
 
-    function postTAuthAction(path, requestBody, failureCode) {
+    function postTAuthAction(path, requestBody, failureCode, transport) {
       var requestLifecycleVersion = lifecycleVersion;
-      return sendTAuthAction(path, requestBody, TAUTH_POST_TRANSPORT).then(function readActionResponse(response) {
+      return sendTAuthAction(path, requestBody, transport).then(function readActionResponse(response) {
         return readTAuthActionResult(response, failureCode, false, requestLifecycleVersion);
       });
     }
@@ -6865,6 +6956,7 @@
         options.password.invitationPreviewPath,
         { token: requireActionString({ token: token }, "token", "mpr-ui.auth.challenge_required") },
         failureCode,
+        TAUTH_POST_TRANSPORT,
       );
       if (
         Object.keys(payload).length !== 1 ||
@@ -6992,6 +7084,7 @@
         definition.path,
         requestBody,
         definition.failureCode,
+        definition.profile ? TAUTH_SIGN_IN_TRANSPORT : TAUTH_POST_TRANSPORT,
       ).then(function applyPasswordAction(payload) {
         if (definition.profile) {
           advanceAuthSignal();
@@ -10779,14 +10872,14 @@
     return null;
   }
 
-  function requestTauthProfile(config) {
+  function requestTauthProfile(config, isProfileNeeded) {
     if (!config) {
       throw createUserMenuError(
         USER_MENU_TAUTH_MISSING_ERROR_CODE,
         "User menu auth configuration is required",
       );
     }
-    return requestCurrentProfileFromRuntime(config.auth);
+    return requestCurrentProfileFromRuntime(config.auth, isProfileNeeded);
   }
 
   function requestTauthLogout(config) {
@@ -19618,7 +19711,12 @@
           configureAuthTenant(currentConfig.tenantId);
           var profileResult;
           try {
-            profileResult = requestTauthProfile(currentConfig);
+            profileResult = requestTauthProfile(
+              currentConfig,
+              function isProfileNeeded() {
+                return this.__userMenuConfig === currentConfig;
+              }.bind(this),
+            );
           } catch (error) {
             reportUserMenuError(this, error);
             return;
