@@ -114,7 +114,9 @@ Auth-bearing hosts reflect the current phase through `data-mpr-auth-status`. Aut
 
 ### Session restore
 
-A page load reads the session only when a restore hint exists. This request can renew the session, and TAuth accepts each refresh token once. A second use of the same token ends the sign-in in every tab. The request therefore runs inside the Web Lock that session recovery uses. The TAuth browser client uses the same lock.
+A page load reads the session only when a restore hint exists. This request can renew the session, and TAuth accepts each refresh token once. A second use of the same token ends the sign-in in every tab. The request therefore runs inside the Web Lock that session recovery uses.
+
+The bundle sends every TAuth request itself. It does not call the functions of the TAuth browser client, even when a page loads that client.
 
 A page that waits for the lock sends its request with the renewed cookies. It reads the hint again first, because another tab can end the session during the wait. It sends no request after a sign-out, or after a sign-in supplied the profile. A running sign-in delays session restore, so an earlier account cannot replace the new one.
 
@@ -129,6 +131,8 @@ A Web Lock applies to one origin. Pages on different origins that share a sessio
 Browser tabs share one session cookie, so another tab can replace the signed-in user. The user must leave the page to do this. The controller therefore trusts its account only until the page loses focus.
 
 After that, the next return or account action sends one request to `sessionPath` inside the Web Lock that session recovery uses. A changed `user_id` goes through the ordinary authenticated event, and HTTP 204 goes through the ordinary unauthenticated event. An account action is sent only after TAuth confirms its requester. A failed check keeps the user signed in and the account unconfirmed.
+
+The `password-change`, `unlink`, and `disable` actions replace or end the session. They hold the lock from the check of the requester to the answer, so a sign-in in another tab waits for them. The controller rejects these actions when the wait for the lock ends or the Web Locks API is missing.
 
 A check is valid only while the user stays on the page or away from it. The controller ignores a result that arrives after the user left or returned, and a waiting account action repeats the check.
 
