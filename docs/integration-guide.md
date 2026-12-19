@@ -396,7 +396,7 @@ For a branded page, set the documented custom properties on the component or an 
 
 A session probe occurs only when a restore hint exists.
 
-Tabs on one app origin send their probes one at a time, because TAuth accepts each refresh token once. The probe requires the Web Locks API. Browsers supply this API only to secure origins, such as HTTPS origins and `localhost`. Without it, the controller emits `mpr-ui:auth:error` with the code `mpr-ui.auth.bootstrap_failed`, and the user must sign in again.
+Tabs on one app origin send their probes one at a time, because TAuth accepts each refresh token once. Sign-in and logout requests also wait for a probe in another tab, for at most 10 seconds. Wait for the unauthenticated event before the app leaves the page after a logout, because navigation can cancel a logout that is not sent yet. The probe requires the Web Locks API. Browsers supply this API only to secure origins, such as HTTPS origins and `localhost`. Without it, the controller emits `mpr-ui:auth:error` with the code `mpr-ui.auth.bootstrap_failed`, and the user must sign in again.
 
 A successful user-menu logout clears its owning header controller before the redirect.
 This also applies to a same-page fragment such as `#signed-out`.
@@ -456,7 +456,7 @@ document.addEventListener(
 );
 ```
 
-After an HTTP 401 response, `mpr-ui` sends one request to the configured session endpoint. One Web Lock coordinates this request between browser tabs.
+After an HTTP 401 response, `mpr-ui` sends one request to the configured session endpoint. One Web Lock coordinates this request between browser tabs. After a temporary failure, the page releases the lock before it repeats the request.
 
 A local generation record lets concurrent callers use the completed result. The record contains no profile, cookie, token, or credential.
 
