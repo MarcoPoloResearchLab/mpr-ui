@@ -33,6 +33,9 @@
 
 ### Bug Fixes 🐛
 - Kept the user signed in when two tabs load after the session expires. A page load now waits for a session renewal in another tab, so both tabs no longer send the same refresh token. Session restore now requires the Web Locks API.
+- Ended the browser session when the user signs out while another tab renews it. Logout, Google credential exchange, and password sign-in now wait for that renewal, for at most 10 seconds.
+- Limited the time that one tab can delay session restore and session recovery in other tabs. A session request without an answer now ends after 30 seconds, and session recovery releases its Web Lock between retries.
+- Kept a running sign-in when session restore returns an earlier account.
 - Detected a user who signed in from another tab. A signed-in page now checks its session when the user returns to it, shows the new user, and resets its account forms. An account action is sent only after TAuth confirms that the session still belongs to its requester. A failed check does not sign the user out.
 - Rejected an account action result that belongs to a different account than the one that requested it.
 - Kept the typed input of account forms when the profile of the same account changes.
