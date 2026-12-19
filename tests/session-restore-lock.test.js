@@ -1,7 +1,7 @@
 // @ts-check
 'use strict';
 
-const { test, afterEach } = require('node:test');
+const { test, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
@@ -11,10 +11,13 @@ const TENANT_ID = 'restore-tenant';
 const SESSION_PATH = '/auth/session';
 const PASSWORD_LOGIN_PATH = '/auth/password/login';
 const GOOGLE_LOGIN_PATH = '/auth/google';
+const LOGOUT_PATH = '/auth/logout';
+const PROTECTED_URL = 'https://app.example.test/api/protected';
 const RETRY_DELAY_MS = 250;
 const RESTORE_HINT_KEY = `tauth.restore.v1:${encodeURIComponent(AUTH_ORIGIN)}:${TENANT_ID}`;
 const RECOVERY_LOCK_NAME = 'mpr-ui:auth:recovery:v2:' + [AUTH_ORIGIN, TENANT_ID, SESSION_PATH].map(encodeURIComponent).join(':');
 const READER = Object.freeze({ user_id: 'reader', user_email: 'reader@example.test', display: 'Reader' });
+const NEXT_READER = Object.freeze({ user_id: 'next-reader', user_email: 'next-reader@example.test', display: 'Next Reader' });
 const BROWSER_GLOBALS = ['MPRUI', 'window', 'document', 'navigator', 'localStorage', 'location', 'fetch', 'initAuthClient'];
 
 const originalGlobals = new Map(BROWSER_GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -25,6 +28,7 @@ function setBrowserGlobal(name, value) {
 }
 
 afterEach(() => {
+  mock.restoreAll();
   for (const [name, descriptor] of originalGlobals) {
     delete globalThis[name];
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -36,22 +40,36 @@ function reply(status, body) {
   return new Response(body === undefined ? null : JSON.stringify(body), { status });
 }
 
-/** Runs every promise callback that is ready. */
-const settle = () => new Promise((resolve) => setImmediate(resolve));
+/** Starts a new task after every promise callback that is ready. */
+const startTask = () => new Promise((resolve) => setImmediate(resolve));
 
-/** Grants one lock at a time in request order, as the browser does for all tabs of an origin. */
+/** Runs the promise callbacks and the lock grants that are ready. */
+async function settle() {
+  for (let taskCount = 0; taskCount < 4; taskCount += 1) await startTask();
+}
+
+/** Grants one lock at a time in request order and in a new task, as the browser does for all tabs of an origin. */
 function createLockManager() {
   /** @type {Promise<unknown>} */
   let lastHolder = Promise.resolve();
   const names = [];
   return {
     names,
-    /** @param {string} name @param {...unknown} rest */
+    /** A signal ends the wait for the lock. It does not change a granted lock. @param {string} name @param {...any} rest */
     request(name, ...rest) {
       names.push(name);
-      const holder = lastHolder.then(/** @type {() => unknown} */ (rest.at(-1)));
-      lastHolder = holder.catch(() => {});
-      return holder;
+      const signal = rest.length > 1 ? rest[0].signal : new AbortController().signal;
+      return new Promise((resolve, reject) => {
+        const endWait = () => reject(signal.reason);
+        signal.addEventListener('abort', endWait);
+        lastHolder = lastHolder.then(startTask).then(() => {
+          if (signal.aborted) return undefined;
+          signal.removeEventListener('abort', endWait);
+          const operation = Promise.resolve().then(rest.at(-1));
+          resolve(operation);
+          return operation.catch(() => {});
+        });
+      });
     },
   };
 }
@@ -74,13 +92,33 @@ function openBrowser({ hasRestoreHint = true, hasWebLocks = true } = {}) {
   setBrowserGlobal('navigator', hasWebLocks ? { locks } : {});
   /** @type {{ url: string, respond: (response: Response) => Promise<unknown> }[]} */
   const requests = [];
-  setBrowserGlobal('fetch', (url) => new Promise((resolve) => {
-    requests.push({ url: String(url), respond: (response) => { resolve(response); return settle(); } });
+  setBrowserGlobal('fetch', (input, init) => new Promise((resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal.reason));
+    requests.push({ url: input.url ?? String(input), respond: (response) => { resolve(response); return settle(); } });
   }));
+  /** @type {{ expire: () => Promise<unknown> }[]} */
+  const timeLimits = [];
+  mock.method(AbortSignal, 'timeout', () => {
+    const limit = new AbortController();
+    timeLimits.push({
+      expire: () => { limit.abort(new DOMException('The time limit ended', 'TimeoutError')); return settle(); },
+    });
+    return limit.signal;
+  });
   return {
     storage,
     locks,
     requests,
+    paths: () => requests.map((request) => new URL(request.url).pathname),
+    /** Ends the newest wait or request that has a time limit. */
+    expireTimeLimit: () => timeLimits.at(-1).expire(),
+    /** Tells whether another tab can get the recovery lock now. */
+    isLockFree: async () => {
+      let isFree = false;
+      locks.request(RECOVERY_LOCK_NAME, () => { isFree = true; });
+      await settle();
+      return isFree;
+    },
     /** Another tab holds the recovery lock until the test calls the returned function. */
     holdLockInAnotherTab: () => {
       /** @type {(value?: unknown) => void} */
@@ -96,7 +134,7 @@ function openBrowser({ hasRestoreHint = true, hasWebLocks = true } = {}) {
       const controller = globalThis['MPRUI'].createAuthHeader(host, {
         tauthUrl: AUTH_ORIGIN,
         tenantId: TENANT_ID,
-        logoutPath: '/auth/logout',
+        logoutPath: LOGOUT_PATH,
         sessionPath,
         providers: {
           google: { enabled: true, clientId: 'restore-client', loginPath: GOOGLE_LOGIN_PATH, noncePath: '/auth/nonce' },
@@ -151,16 +189,72 @@ test('two auth owners on one page read the session one after the other', async (
 test('a failed page-load check frees the lock before its retry', async () => {
   const browser = openBrowser();
   const { controller } = await browser.loadPage();
-  let isLockFree = false;
-  browser.locks.request(RECOVERY_LOCK_NAME, () => { isLockFree = true; });
-  await settle();
-  assert.equal(isLockFree, false);
+  assert.equal(await browser.isLockFree(), false);
   await browser.requests[0].respond(reply(503));
-  assert.equal(isLockFree, true);
+  assert.equal(await browser.isLockFree(), true);
   assert.equal(controller.state.status, 'bootstrapping');
   assert.equal(browser.storage.has(RESTORE_HINT_KEY), true);
   controller.destroy();
 });
+
+test('a page load that waits too long for the lock tries again', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const browser = openBrowser();
+  const finishRenewal = browser.holdLockInAnotherTab();
+  const { controller, errors } = await browser.loadPage();
+  await browser.expireTimeLimit();
+  assert.equal(controller.state.status, 'bootstrapping');
+  assert.equal(browser.storage.has(RESTORE_HINT_KEY), true);
+  context.mock.timers.tick(RETRY_DELAY_MS);
+  await settle();
+  assert.deepEqual(browser.requests, []);
+  await finishRenewal();
+  await browser.requests[0].respond(reply(200, READER));
+  assert.equal(controller.state.status, 'authenticated');
+  assert.equal(browser.requests.length, 1);
+  assert.deepEqual(errors, []);
+  controller.destroy();
+});
+
+test('a page-load request without an answer frees the lock and is repeated', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const browser = openBrowser();
+  const { controller, errors } = await browser.loadPage();
+  assert.equal(await browser.isLockFree(), false);
+  await browser.expireTimeLimit();
+  assert.equal(await browser.isLockFree(), true);
+  assert.equal(controller.state.status, 'bootstrapping');
+  context.mock.timers.tick(RETRY_DELAY_MS);
+  await settle();
+  await browser.requests[1].respond(reply(200, READER));
+  assert.equal(controller.state.status, 'authenticated');
+  assert.deepEqual(errors, []);
+  controller.destroy();
+});
+
+for (const { failure, fail } of [
+  { failure: 'fails', fail: (browser) => browser.requests.at(-1).respond(reply(503)) },
+  { failure: 'gets no answer', fail: (browser) => browser.expireTimeLimit() },
+]) {
+  test(`a protected-request recovery that ${failure} frees the lock before its retry`, async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const browser = openBrowser();
+    const { controller } = await browser.loadPage();
+    await browser.requests[0].respond(reply(200, READER));
+    const protectedResponse = controller.authenticatedFetch(PROTECTED_URL);
+    await browser.requests[1].respond(reply(401));
+    assert.equal(await browser.isLockFree(), false);
+    await fail(browser);
+    assert.equal(await browser.isLockFree(), true);
+    context.mock.timers.tick(RETRY_DELAY_MS);
+    await settle();
+    await browser.requests[3].respond(reply(200, READER));
+    await browser.requests[4].respond(reply(200, {}));
+    assert.equal((await protectedResponse).status, 200);
+    assert.deepEqual(browser.paths(), [SESSION_PATH, '/api/protected', SESSION_PATH, SESSION_PATH, '/api/protected']);
+    controller.destroy();
+  });
+}
 
 test('a page load without a restore hint needs no lock and sends no request', async () => {
   const browser = openBrowser({ hasRestoreHint: false });
@@ -185,6 +279,42 @@ test('a waiting page load sends no request after the session ends in another tab
   controller.destroy();
 });
 
+test('a waiting page load sends no session request after a sign-out', async () => {
+  const browser = openBrowser();
+  const finishRenewal = browser.holdLockInAnotherTab();
+  const { controller } = await browser.loadPage();
+  const signedOut = controller.signOut();
+  await finishRenewal();
+  assert.deepEqual(browser.paths(), [LOGOUT_PATH]);
+  await browser.requests[0].respond(reply(204));
+  await signedOut;
+  assert.equal(controller.state.status, 'unauthenticated');
+  assert.equal(browser.storage.has(RESTORE_HINT_KEY), false);
+  controller.destroy();
+});
+
+test('a waiting page load sends no request after its controller is destroyed', async () => {
+  const browser = openBrowser();
+  const finishRenewal = browser.holdLockInAnotherTab();
+  const { controller } = await browser.loadPage();
+  controller.destroy();
+  await finishRenewal();
+  assert.deepEqual(browser.requests, []);
+});
+
+test('repeated checks that wait for the lock need one session request', async () => {
+  const browser = openBrowser();
+  const finishRenewal = browser.holdLockInAnotherTab();
+  const { controller } = await browser.loadPage();
+  globalThis.window.dispatchEvent(new Event('focus'));
+  globalThis.window.dispatchEvent(new Event('focus'));
+  await finishRenewal();
+  await browser.requests[0].respond(reply(200, READER));
+  assert.equal(controller.state.status, 'authenticated');
+  assert.equal(browser.requests.length, 1);
+  controller.destroy();
+});
+
 test('a page load without the Web Locks API reports the failure and sends no request', async () => {
   const browser = openBrowser({ hasWebLocks: false });
   const { controller, errors } = await browser.loadPage();
@@ -201,8 +331,9 @@ for (const status of [403, 503]) {
     const { controller, errors } = await browser.loadPage();
     globalThis.window.dispatchEvent(new Event('focus'));
     await settle();
-    await browser.requests[0].respond(reply(200, READER));
-    await browser.requests[1].respond(reply(status));
+    assert.equal(browser.requests.length, 1);
+    controller.setAuthenticatedForTesting(READER);
+    await browser.requests[0].respond(reply(status));
     assert.equal(controller.state.status, 'authenticated');
     assert.deepEqual(controller.state.profile, READER);
     assert.equal(browser.storage.has(RESTORE_HINT_KEY), true);
@@ -224,14 +355,12 @@ for (const { method, signIn, loginPath } of SIGN_INS) {
   for (const status of [204, 403, 503]) {
     test(`a page-load check that ends with HTTP ${status} leaves a running ${method} sign-in alone`, async () => {
       const browser = openBrowser();
-      const finishRenewal = browser.holdLockInAnotherTab();
       const { controller, errors } = await browser.loadPage();
       const signedIn = signIn(controller);
-      await finishRenewal();
-      assert.deepEqual(browser.requests.map((request) => request.url), [AUTH_ORIGIN + loginPath, AUTH_ORIGIN + SESSION_PATH]);
-      await browser.requests[1].respond(reply(status));
+      await browser.requests[0].respond(reply(status));
       assert.equal(controller.state.status, 'authenticating');
-      await browser.requests[0].respond(reply(200, READER));
+      assert.deepEqual(browser.paths(), [SESSION_PATH, loginPath]);
+      await browser.requests[1].respond(reply(200, READER));
       await signedIn;
       assert.equal(controller.state.status, 'authenticated');
       assert.equal(browser.storage.has(RESTORE_HINT_KEY), true);
@@ -240,36 +369,161 @@ for (const { method, signIn, loginPath } of SIGN_INS) {
     });
   }
 
-  test(`a check that starts during a ${method} sign-in leaves it alone`, async () => {
+  test(`a page load that waits for the lock sends no session request during a ${method} sign-in`, async () => {
+    const browser = openBrowser();
+    const finishRenewal = browser.holdLockInAnotherTab();
+    const { controller } = await browser.loadPage();
+    const signedIn = signIn(controller);
+    await finishRenewal();
+    assert.deepEqual(browser.paths(), [loginPath]);
+    await browser.requests[0].respond(reply(200, NEXT_READER));
+    await signedIn;
+    assert.deepEqual(controller.state.profile, NEXT_READER);
+    controller.destroy();
+  });
+
+  test(`a restored profile never replaces a running ${method} sign-in`, async () => {
     const browser = openBrowser();
     const { controller } = await browser.loadPage();
     const signedIn = signIn(controller);
-    globalThis.window.dispatchEvent(new Event('focus'));
-    await browser.requests[0].respond(reply(204));
+    await browser.requests[0].respond(reply(200, READER));
     assert.equal(controller.state.status, 'authenticating');
-    await browser.requests[1].respond(reply(200, READER));
+    assert.equal(controller.state.profile, null);
+    await browser.requests[1].respond(reply(200, NEXT_READER));
+    await signedIn;
+    assert.deepEqual(controller.state.profile, NEXT_READER);
+    controller.destroy();
+  });
+
+  test(`a check that starts during a ${method} sign-in leaves it alone`, async () => {
+    const browser = openBrowser({ hasRestoreHint: false });
+    const { controller } = await browser.loadPage();
+    const signedIn = signIn(controller);
+    globalThis.window.dispatchEvent(new Event('focus'));
+    await settle();
+    assert.equal(controller.state.status, 'authenticating');
+    await browser.requests[0].respond(reply(200, READER));
     await signedIn;
     assert.equal(controller.state.status, 'authenticated');
     controller.destroy();
   });
 
-  test(`a failed ${method} sign-in keeps the session that the page load restores later`, async (context) => {
-    context.mock.timers.enable({ apis: ['setTimeout'] });
-    const browser = openBrowser();
+  for (const { result, response } of [
+    { result: 'a restored profile', response: () => reply(200, READER) },
+    { result: 'a temporary failure', response: () => reply(503) },
+  ]) {
+    test(`a failed ${method} sign-in restores the session after a page-load check with ${result}`, async (context) => {
+      context.mock.timers.enable({ apis: ['setTimeout'] });
+      const browser = openBrowser();
+      const { controller } = await browser.loadPage();
+      const signedIn = signIn(controller).catch(() => {});
+      await browser.requests[0].respond(response());
+      await browser.requests[1].respond(reply(401, { error: 'rejected' }));
+      await signedIn;
+      assert.equal(controller.state.status, 'unauthenticated');
+      context.mock.timers.tick(RETRY_DELAY_MS);
+      await settle();
+      await browser.requests[2].respond(reply(200, READER));
+      assert.equal(controller.state.status, 'authenticated');
+      assert.deepEqual(controller.state.profile, READER);
+      controller.destroy();
+    });
+  }
+}
+
+const SESSION_CHANGES = [
+  ...SIGN_INS.map(({ method, signIn, loginPath }) => ({ change: `a ${method} sign-in`, start: signIn, path: loginPath, status: 'authenticated' })),
+  { change: 'a sign-out', start: (controller) => controller.signOut(), path: LOGOUT_PATH, status: 'unauthenticated' },
+];
+
+for (const { change, start, path: changePath, status } of SESSION_CHANGES) {
+  test(`${change} is sent after another tab finishes its renewal`, async () => {
+    const browser = openBrowser({ hasRestoreHint: false });
     const { controller } = await browser.loadPage();
-    const signedIn = signIn(controller).catch(() => {});
-    await browser.requests[1].respond(reply(401, { error: 'rejected' }));
-    await signedIn;
-    assert.equal(controller.state.status, 'unauthenticated');
-    await browser.requests[0].respond(reply(503));
-    context.mock.timers.tick(RETRY_DELAY_MS);
+    const finishRenewal = browser.holdLockInAnotherTab();
+    const completed = start(controller);
     await settle();
-    await browser.requests[2].respond(reply(200, READER));
-    assert.equal(controller.state.status, 'authenticated');
-    assert.deepEqual(controller.state.profile, READER);
+    assert.deepEqual(browser.requests, []);
+    await finishRenewal();
+    assert.deepEqual(browser.paths(), [changePath]);
+    assert.equal(await browser.isLockFree(), false);
+    await browser.requests[0].respond(reply(200, READER));
+    await completed;
+    assert.equal(await browser.isLockFree(), true);
+    assert.equal(controller.state.status, status);
+    controller.destroy();
+  });
+
+  test(`${change} is sent once when the wait for the lock takes too long`, async () => {
+    const browser = openBrowser({ hasRestoreHint: false });
+    const { controller } = await browser.loadPage();
+    const finishRenewal = browser.holdLockInAnotherTab();
+    const completed = start(controller);
+    await browser.expireTimeLimit();
+    assert.deepEqual(browser.paths(), [changePath]);
+    await browser.requests[0].respond(reply(200, READER));
+    await completed;
+    await finishRenewal();
+    assert.deepEqual(browser.paths(), [changePath]);
+    assert.equal(controller.state.status, status);
+    controller.destroy();
+  });
+
+  test(`${change} needs no Web Locks API`, async () => {
+    const browser = openBrowser({ hasRestoreHint: false, hasWebLocks: false });
+    const { controller } = await browser.loadPage();
+    const completed = start(controller);
+    await settle();
+    await browser.requests[0].respond(reply(200, READER));
+    await completed;
+    assert.deepEqual(browser.paths(), [changePath]);
+    assert.equal(controller.state.status, status);
     controller.destroy();
   });
 }
+
+test('a password sign-in without an answer frees the lock and reports its own error code', async () => {
+  const browser = openBrowser({ hasRestoreHint: false });
+  const { controller, errors } = await browser.loadPage();
+  const signedIn = SIGN_INS[0].signIn(controller).catch(() => {});
+  await settle();
+  await browser.expireTimeLimit();
+  await signedIn;
+  assert.equal(await browser.isLockFree(), true);
+  assert.equal(controller.state.status, 'unauthenticated');
+  assert.deepEqual(errors, [{ code: 'mpr-ui.auth.password_login_failed', action: 'login', status: null }]);
+  controller.destroy();
+});
+
+test('a password action that keeps the session does not wait for the lock', async () => {
+  const browser = openBrowser({ hasRestoreHint: false });
+  const { controller } = await browser.loadPage();
+  browser.holdLockInAnotherTab();
+  const started = controller.performPasswordAction('reset-start', { email: READER.user_email });
+  await settle();
+  assert.deepEqual(browser.paths(), ['/auth/password/reset/start']);
+  await browser.requests[0].respond(reply(200, {}));
+  await started;
+  controller.destroy();
+});
+
+test('a successful sign-in ends the page-load check on a page with the TAuth browser client', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const browser = openBrowser();
+  let bootstrapCount = 0;
+  setBrowserGlobal('initAuthClient', async () => { bootstrapCount += 1; });
+  const { controller } = await browser.loadPage();
+  const signedIn = SIGN_INS[0].signIn(controller);
+  await browser.requests[0].respond(reply(200, READER));
+  await browser.requests[1].respond(reply(200, NEXT_READER));
+  await signedIn;
+  context.mock.timers.tick(RETRY_DELAY_MS);
+  await settle();
+  assert.deepEqual(controller.state.profile, NEXT_READER);
+  assert.equal(bootstrapCount, 1);
+  assert.equal(browser.requests.length, 2);
+  controller.destroy();
+});
 
 test('a canceled redirect sign-in keeps the retries of the page-load check', async (context) => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
@@ -292,11 +546,12 @@ test('a sign-out during a sign-in ends the sign-in on a page with the TAuth brow
   const { controller } = await browser.loadPage('/auth/custom-session');
   const signedIn = controller.performPasswordAction('login', { email: 'reader@example.test', password: 'reader-password' }).catch(() => {});
   const signedOut = controller.signOut();
-  await browser.requests[1].respond(reply(204));
-  await signedOut;
-  assert.equal(controller.state.status, 'unauthenticated');
+  await settle();
   await browser.requests[0].respond(reply(401, { error: 'rejected' }));
   await signedIn;
+  await browser.requests[1].respond(reply(204));
+  await signedOut;
+  assert.deepEqual(browser.paths(), [PASSWORD_LOGIN_PATH, LOGOUT_PATH]);
   assert.equal(controller.state.status, 'unauthenticated');
   controller.destroy();
 });

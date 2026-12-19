@@ -11,6 +11,7 @@ const SERVICE_HOST = '127.0.0.1';
 const PAGE_PATH = '/';
 const BUNDLE_PATH = '/mpr-ui.js';
 const SESSION_PATH = '/auth/session';
+const LOGOUT_PATH = '/auth/logout';
 const PROTECTED_PATH = '/api/protected';
 const ACCESS_COOKIE = 'app_session';
 const REFRESH_COOKIE = 'app_refresh';
@@ -33,7 +34,7 @@ function renderPage(origin) {
   const authConfig = JSON.stringify({
     tauthUrl: origin,
     tenantId: TENANT_ID,
-    logoutPath: '/auth/logout',
+    logoutPath: LOGOUT_PATH,
     sessionPath: SESSION_PATH,
     providers: {
       google: { enabled: false },
@@ -45,6 +46,7 @@ function renderPage(origin) {
 <title>Session renewal fixture</title>
 <link rel="icon" href="data:," />
 <mpr-login-button auth-config='${authConfig}'></mpr-login-button>
+<mpr-user auth-target="mpr-login-button" auth-config='${authConfig}' display-mode="avatar-name" logout-url="/" logout-label="Log out"></mpr-user>
 <script src="${BUNDLE_PATH}"></script>`;
 }
 
@@ -118,6 +120,13 @@ const test = base.extend({
         response.end(status === 200 ? JSON.stringify(READER) : undefined);
         return;
       }
+      if (request.url === LOGOUT_PATH) {
+        service.isSignInRevoked = true;
+        response.writeHead(204, {
+          'set-cookie': [`${ACCESS_COOKIE}=; Path=/; Max-Age=0`, `${REFRESH_COOKIE}=; Path=/auth; Max-Age=0`],
+        }).end();
+        return;
+      }
       const isAuthorized = request.url === PROTECTED_PATH && cookies.get(ACCESS_COOKIE) === service.accessToken;
       response.writeHead(isAuthorized ? 200 : 401).end();
     });
@@ -168,6 +177,25 @@ async function openSignedInTabs(firstTab, service) {
   return secondTab;
 }
 
+/**
+ * Expires the session and holds back every answer to a session request.
+ * @param {TAuthService} service
+ * @returns {() => void} sends the answers
+ */
+function expireSession(service) {
+  service.accessToken = null;
+  /** @type {() => void} */
+  let releaseSession = () => {};
+  service.sessionHold = new Promise((resolve) => { releaseSession = resolve; });
+  return releaseSession;
+}
+
+/**
+ * @param {import('@playwright/test').Page} observerTab
+ * @returns {Promise<number>} the number of requests that wait for a lock
+ */
+const countWaitingRequests = (observerTab) => observerTab.evaluate(async () => ((await navigator.locks.query()).pending ?? []).length);
+
 for (const { scenario, startFirst, startSecond, results } of [
   { scenario: 'two tabs that load together', startFirst: reload, startSecond: reload, results: [] },
   { scenario: 'a page load during a protected-request renewal in another tab', startFirst: requestProtectedData, startSecond: reload, results: [200] },
@@ -182,14 +210,8 @@ for (const { scenario, startFirst, startSecond, results } of [
     const observerTab = await page.context().newPage();
     await observerTab.goto(service.origin + BUNDLE_PATH);
     /** A started check has sent its request or waits for the other tab. */
-    const countStartedChecks = async () => {
-      const locks = await observerTab.evaluate(() => navigator.locks.query());
-      return sessionRequestCount + (locks.pending ?? []).length;
-    };
-    service.accessToken = null;
-    /** @type {() => void} */
-    let releaseSession = () => {};
-    service.sessionHold = new Promise((resolve) => { releaseSession = resolve; });
+    const countStartedChecks = async () => sessionRequestCount + await countWaitingRequests(observerTab);
+    const releaseSession = expireSession(service);
 
     const firstResult = startFirst(page);
     await expect.poll(countStartedChecks).toBe(1);
@@ -204,3 +226,24 @@ for (const { scenario, startFirst, startSecond, results } of [
     expect(service.renewalCount).toBe(1);
   });
 }
+
+test('a sign-out during a page-load renewal in another tab ends the session', async ({ page, service }) => {
+  const secondTab = await openSignedInTabs(page, service);
+  const observerTab = await page.context().newPage();
+  await observerTab.goto(service.origin + BUNDLE_PATH);
+  const releaseSession = expireSession(service);
+
+  const renewalStarted = page.waitForRequest(service.origin + SESSION_PATH);
+  const reloaded = reload(page);
+  await renewalStarted;
+  await secondTab.locator('[data-mpr-user="trigger"]').click();
+  await secondTab.getByText('Log out').click();
+  await expect.poll(() => countWaitingRequests(observerTab)).toBe(1);
+  releaseSession();
+  await reloaded;
+
+  await expect(secondTab.locator('mpr-login-button')).toHaveAttribute('data-mpr-auth-status', 'unauthenticated');
+  expect(await page.context().cookies(service.origin + SESSION_PATH)).toEqual([]);
+  await observerTab.goto(service.origin);
+  await expect(observerTab.locator('mpr-login-button')).toHaveAttribute('data-mpr-auth-status', 'unauthenticated');
+});
