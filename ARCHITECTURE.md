@@ -112,6 +112,14 @@ All providers converge on the same events:
 
 Auth-bearing hosts reflect the current phase through `data-mpr-auth-status`. Authenticated hosts also reflect safe user identity fields used by the shared user menu. Credentials, provider tokens, password values, and challenge values are not reflected.
 
+### Session restore
+
+A page load reads the session only when a restore hint exists. This request can renew the session, and TAuth accepts each refresh token once. A second use of the same token ends the sign-in in every tab. The request therefore runs inside the Web Lock that session recovery uses. The TAuth browser client uses the same lock.
+
+A page that waits for the lock sends its request with the renewed cookies. It reads the hint again first, because another tab can end the session during the wait. Retries after a temporary failure start outside the lock, so other tabs can continue.
+
+A Web Lock applies to one origin. Pages on different origins that share a session can still renew it at the same time.
+
 ### Account checks
 
 Browser tabs share one session cookie, so another tab can replace the signed-in user. The user must leave the page to do this. The controller therefore trusts its account only until the page loses focus.

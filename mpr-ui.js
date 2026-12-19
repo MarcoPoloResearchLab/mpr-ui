@@ -401,6 +401,8 @@
   var AUTH_RECOVERY_LOCK_PREFIX = "mpr-ui:auth:recovery:v2:";
   var AUTH_RECOVERY_LIFECYCLE_CHANGED_ERROR_CODE =
     "mpr-ui.auth.recovery_lifecycle_changed";
+  var AUTH_RECOVERY_LOCK_UNAVAILABLE_ERROR_CODE =
+    "mpr-ui.auth.recovery_lock_unavailable";
   var AUTH_SESSION_RECOVERY_FAILED_ERROR_CODE =
     "mpr-ui.auth.session_recovery_failed";
   // Another tab can hold the recovery lock during a long service failure.
@@ -1383,6 +1385,9 @@
   }
 
   function isRetryableAuthSessionError(error) {
+    if (error && error.code === AUTH_RECOVERY_LOCK_UNAVAILABLE_ERROR_CODE) {
+      return false;
+    }
     return isRetryableAuthSessionStatus(
       error && typeof error.status === "number" ? error.status : undefined,
     );
@@ -1635,8 +1640,8 @@
       global.navigator && global.navigator.locks ? global.navigator.locks : null;
     if (!lockManager || typeof lockManager.request !== "function") {
       throw createAuthRecoveryError(
-        "mpr-ui.auth.recovery_lock_unavailable",
-        "Authenticated fetch requires Web Locks for browser-tab recovery coordination",
+        AUTH_RECOVERY_LOCK_UNAVAILABLE_ERROR_CODE,
+        "Session requests require Web Locks for browser-tab coordination",
       );
     }
     return lockManager;
@@ -1929,12 +1934,26 @@
     return authSessionRecoveryPromises[scope];
   }
 
-  function requestCurrentProfileWithFetch(authOptions) {
-    if (
-      !hasAuthRestoreHint(authOptions)
-    ) {
-      return Promise.resolve(null);
+  /**
+   * Restores the profile of a page that has a restore hint. The session endpoint can renew
+   * the session, so this request shares the Web Lock of session recovery.
+   * @param {AuthOptions} authOptions
+   * @returns {Promise<object|null>} null without a session
+   */
+  async function requestCurrentProfileWithFetch(authOptions) {
+    if (!hasAuthRestoreHint(authOptions)) {
+      return null;
     }
+    return requireAuthRecoveryLocks().request(
+      AUTH_RECOVERY_LOCK_PREFIX + authRecoveryScope(authOptions),
+      function restoreProfileInsideWebLock() {
+        // Another tab can end the session while this page waits for the lock.
+        return hasAuthRestoreHint(authOptions) ? fetchCurrentProfile(authOptions) : null;
+      },
+    );
+  }
+
+  function fetchCurrentProfile(authOptions) {
     if (!global.fetch) {
       return Promise.reject(new Error("fetch is required to load auth profile"));
     }
@@ -6426,6 +6445,11 @@
       markUnauthenticated();
     }
 
+    /** A session check without a result must not end a sign-in that is still running. */
+    function isSignInRunning() {
+      return state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATING;
+    }
+
     function bootstrapSession() {
       if (isDestroyed) {
         return Promise.resolve();
@@ -6433,7 +6457,7 @@
       var currentLifecycleVersion = lifecycleVersion;
       if (
         !hasCompletedInitialBootstrap &&
-        !redirectAttempt &&
+        !isSignInRunning() &&
         state.status !== AUTH_CONTROLLER_STATUS.AUTHENTICATED
       ) {
         updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING);
@@ -6487,17 +6511,20 @@
             markAuthenticated(profile);
             return;
           }
-          if (redirectAttempt) {
+          if (isSignInRunning()) {
             return;
           }
           markUnauthenticated({ emit: false });
         })
         .catch(function handleSessionVerificationFailure(error) {
-          if (!isCurrentLifecycleVersion(currentLifecycleVersion)) {
+          if (
+            !isCurrentLifecycleVersion(currentLifecycleVersion) ||
+            state.status === AUTH_CONTROLLER_STATUS.AUTHENTICATED
+          ) {
             return;
           }
           if (!isRetryableAuthSessionError(error)) {
-            if (redirectAttempt) {
+            if (isSignInRunning()) {
               return;
             }
             clearAuthRestoreHint(options);
@@ -6511,7 +6538,7 @@
             });
             return;
           }
-          if (!redirectAttempt) {
+          if (!isSignInRunning()) {
             updateAuthStatus(AUTH_CONTROLLER_STATUS.BOOTSTRAPPING, {
               source: "session-verification",
             });
@@ -7500,8 +7527,8 @@
       return performLogout().then(function () {
         clearAuthRestoreHint(options);
         pendingProfile = null;
+        markUnauthenticated();
         if (typeof global.initAuthClient !== "function") {
-          markUnauthenticated();
           return null;
         }
         return bootstrapSession();

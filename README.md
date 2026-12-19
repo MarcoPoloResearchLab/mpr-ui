@@ -91,7 +91,7 @@ Mutation replay requires explicit caller policy and authorization before server 
 - **Published version:** the public [release marker](https://ui.mprlab.com/.mprlab-release.json) reported `v4.3.10` on November 10, 2026.
 - **Development:** English, Russian, and Bulgarian [auth-form locales](docs/auth-form-locales.md) exist in local source. They are not in the public bundle checked on that date.
 - **Local auth demo:** the [demo guide](docs/demo-index-auth.md#http-tauth-stack) records a TAuth configuration error that blocks full startup and signup acceptance.
-- **Browser requirements:** protected-request recovery requires local storage and the Web Locks API on the application origin. Account actions require the Web Locks API after the user leaves the page and returns.
+- **Browser requirements:** session restore after a page load and protected-request recovery require local storage and the Web Locks API on the application origin. Account actions require the Web Locks API after the user leaves the page and returns.
 - **Delivery:** B073 tracks restoration after failed CDN activation. See the [maintainer guide](docs/maintainer-guide.md#delivery-limitation).
 
 Automated CI, static Pages validation, and live provider acceptance have separate scopes.

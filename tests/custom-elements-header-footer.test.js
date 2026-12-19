@@ -298,6 +298,11 @@ function resetEnvironment() {
   delete global.exchangeGoogleCredential;
   delete global.setAuthTenantId;
   delete global.logout;
+  Object.defineProperty(global, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: { locks: { request: async (_lockName, ...rest) => rest.at(-1)() } },
+  });
 
   const definitions = new Map();
   global.customElements = {
