@@ -32,7 +32,12 @@
 - Updated Playwright to `1.61.1` and made the Node tooling module type explicit. Node 26 checks ran without loader warnings.
 
 ### Bug Fixes 🐛
+- Kept the user signed in when two tabs load after the session expires. A page load now waits for a session renewal in another tab, so both tabs no longer send the same refresh token. Session restore now requires the Web Locks API.
+- Ended the browser session when the user signs out while another tab renews it. Logout, Google credential exchange, and password sign-in now wait for that renewal, for at most 10 seconds.
+- Limited the time that one tab can delay session restore and session recovery in other tabs. A session request without an answer now ends after 30 seconds, and session recovery releases its Web Lock between retries.
+- Kept a running sign-in when session restore returns an earlier account.
 - Detected a user who signed in from another tab. A signed-in page now checks its session when the user returns to it, shows the new user, and resets its account forms. An account action is sent only after TAuth confirms that the session still belongs to its requester. A failed check does not sign the user out.
+- Prevented a password change, unlink, or account disable from reaching a user who signed in from another tab. These actions now hold the session Web Lock from the account check to the answer, and the controller does not send them without the lock.
 - Rejected an account action result that belongs to a different account than the one that requested it.
 - Kept the typed input of account forms when the profile of the same account changes.
 - Updated lifecycle wrappers to use the public Gateway commands.
@@ -51,6 +56,7 @@
 - Bound each rendered Google button to a TAuth nonce. Refreshed the nonce before expiry and removed its timer on disconnect.
 - Replaced the account-link One Tap prompt with the official nonce-bound Google Identity Services button.
 - Removed the obsolete public controller methods and state that started Google One Tap programmatically.
+- Removed every call to the TAuth browser client. Session restore, nonce requests, Google sign-in, and logout now always use the configured TAuth endpoints and the session Web Lock, also on pages that load `tauth.js`.
 - Prevented the Docker demo from serving cached HTML, JavaScript, or CSS files during local development.
 - Moved `<mpr-login-button>` presentation out of `/config-ui.yaml` into static `button-*` attributes. The loader rejected obsolete `authButton` input and accepted auth-only cross-origin runtime configuration.
 - Wired configured `sessionPath` values through `tauth-session-path`. Auth controllers restore from declared endpoints, and empty paths disable fallback restoration.

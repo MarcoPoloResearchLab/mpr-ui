@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
+const { createDeferred } = require('./support/deferred');
 
 const bundlePath = join(__dirname, '..', 'mpr-ui.js');
 
@@ -292,12 +293,11 @@ function resetEnvironment() {
   delete global.window;
   delete global.localStorage;
   delete global.google;
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
-  delete global.setAuthTenantId;
-  delete global.logout;
+  Object.defineProperty(global, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: { locks: { request: async (_lockName, ...rest) => rest.at(-1)() } },
+  });
 
   const definitions = new Map();
   global.customElements = {
@@ -536,6 +536,28 @@ function installStorageStub(initialValues) {
     writable: true,
   });
   return storage;
+}
+
+/**
+ * Answers TAuth requests by path. A request to another path is rejected.
+ * @param {Record<string, object|null|Promise<object|null>>} answers null means HTTP 204
+ * @returns {{ url: string, path: string, tenantId: string }[]} the sent requests
+ */
+function installTAuthService(answers) {
+  const requests = [];
+  global.fetch = async function fetch(url, init) {
+    const path = new URL(String(url), 'http://fallback-origin.test').pathname;
+    requests.push({ url: String(url), path, tenantId: init.headers['X-TAuth-Tenant'] });
+    assert.ok(Object.hasOwn(answers, path), 'unexpected fetch URL: ' + String(url));
+    const answer = await answers[path];
+    return answer ? Response.json(answer) : new Response(null, { status: 204 });
+  };
+  return requests;
+}
+
+/** Stores the restore hint of an earlier sign-in. @param {{ tauthUrl: string, tenantId: string }} authConfig */
+function installRestoreHint({ tauthUrl, tenantId }) {
+  return installStorageStub({ [`tauth.restore.v1:${encodeURIComponent(tauthUrl)}:${tenantId}`]: '1' });
 }
 
 function createGoogleAuthConfig(overrides) {
@@ -1166,15 +1188,7 @@ test('F008: Apple-enabled header keeps its nested mpr-user on the owning auth co
   const capture = captureConsoleErrors();
   try {
     loadLibrary();
-    let currentUserCallCount = 0;
-    global.getCurrentUser = function getCurrentUser() {
-      currentUserCallCount += 1;
-      return null;
-    };
-    global.logout = function logout() {
-      return Promise.resolve();
-    };
-    global.setAuthTenantId = function setAuthTenantId() {};
+    const requests = installTAuthService({ '/auth/session': null });
 
     const headerHarness = createHeaderElementHarness({ includeInternalUserMenu: false });
     const headerElement = headerHarness.element;
@@ -1183,6 +1197,7 @@ test('F008: Apple-enabled header keeps its nested mpr-user on the owning auth co
     const authConfig = createAppleAuthConfig({
       tenantId: 'tenant-alpha',
     });
+    installRestoreHint(authConfig);
     headerElement.setAttribute('auth-config', JSON.stringify(authConfig));
     headerElement.setAttribute('logout-url', '/logout');
     headerElement.setAttribute('sign-out-label', 'Log out');
@@ -1197,9 +1212,9 @@ test('F008: Apple-enabled header keeps its nested mpr-user on the owning auth co
 
     userElement.connectedCallback();
 
-    assert.equal(
-      currentUserCallCount,
-      0,
+    assert.deepEqual(
+      requests,
+      [],
       'nested user menu waits for the header auth controller instead of fetching the profile directly',
     );
 
@@ -1216,6 +1231,7 @@ test('F008: Apple-enabled header keeps its nested mpr-user on the owning auth co
 
     headerElement.connectedCallback();
     await flushAsync();
+    assert.equal(requests.length, 1, 'only the header reads the session');
 
     assert.deepEqual(
       JSON.parse(userElement.getAttribute('auth-config')),
@@ -1512,12 +1528,10 @@ test('B059: mpr-header renders a nonce-bound Google Identity button', async () =
 test('Google nonce issuance uses three increasing delays for HTTP 503', async (testContext) => {
   const scenarios = [
     { name: 'HTTP recovery', statuses: [503, 503, 503, 200], durations: [312, 625, 1250] },
-    { name: 'request hook recovery', hook: true, statuses: [503, 503, 503, 200], durations: [312, 625, 1250] },
     { name: 'HTTP exhaustion', statuses: [503, 503, 503, 503], durations: [312, 625, 1250] },
     { name: 'authorization rejection', statuses: [401], durations: [] },
     { name: 'capacity rejection', statuses: [429], durations: [] },
     { name: 'generic server error', statuses: [500], durations: [] },
-    { name: 'standalone client terminal error', hook: true, statuses: [null], durations: [] },
   ];
   for (const scenario of scenarios) {
     await testContext.test(scenario.name, async (subtest) => {
@@ -1531,29 +1545,15 @@ test('Google nonce issuance uses three increasing delays for HTTP 503', async (t
       });
       global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
       let attemptCount = 0;
-      const requestNonce = async () => {
+      global.fetch = async () => {
         assert.ok(attemptCount < scenario.statuses.length, 'nonce retry limit exceeded');
         const status = scenario.statuses[attemptCount++];
-        if (!scenario.hook) {
-          return {
-            ok: status === 200,
-            status,
-            json: async () => ({ nonce: 'retry-test-nonce' }),
-          };
-        }
-        if (status === 200) {
-          return 'retry-test-nonce';
-        }
-        if (status === null) {
-          throw new Error('tauth.nonce_failed');
-        }
-        throw Object.assign(new Error('nonce request failed'), { status });
+        return {
+          ok: status === 200,
+          status,
+          json: async () => ({ nonce: 'retry-test-nonce' }),
+        };
       };
-      if (scenario.hook) {
-        global.requestNonce = requestNonce;
-      } else {
-        global.fetch = requestNonce;
-      }
       const host = createStubNode({ supportsEvents: true, attributes: true });
       const controller = loadLibrary().createAuthHeader(host, createGoogleAuthConfig());
       subtest.after(() => controller.destroy());
@@ -1563,7 +1563,7 @@ test('Google nonce issuance uses three increasing delays for HTTP 503', async (t
           controller.prepareGoogleNonce(),
         ]), ['retry-test-nonce', 'retry-test-nonce']);
       } else {
-        await assert.rejects(controller.prepareGoogleNonce(), /nonce issuance failed|tauth\.nonce_failed/);
+        await assert.rejects(controller.prepareGoogleNonce(), /nonce issuance failed/);
       }
       assert.equal(attemptCount, scenario.statuses.length);
       assert.deepEqual(delays, scenario.durations);
@@ -1625,13 +1625,13 @@ for (const lifecycleChange of ['reconfiguration', 'destruction']) {
   });
 }
 
-test('Google nonce request hook receives lifecycle cancellation', async () => {
+test('Google nonce request receives lifecycle cancellation', async () => {
   resetEnvironment();
   let receivedSignal;
-  global.requestNonce = (signal) => {
-    receivedSignal = signal;
+  global.fetch = (_url, init) => {
+    receivedSignal = init.signal;
     return new Promise((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      receivedSignal.addEventListener('abort', () => reject(receivedSignal.reason), { once: true });
     });
   };
   const host = createStubNode({ supportsEvents: true, attributes: true });
@@ -1646,7 +1646,6 @@ test('Google nonce request hook receives lifecycle cancellation', async () => {
 test('B059: mpr-header cancels Google button work when it disconnects', async () => {
   resetEnvironment();
   const callOrder = [];
-  let nonceRequestCalls = 0;
   global.google = {
     accounts: {
       id: {
@@ -1660,42 +1659,34 @@ test('B059: mpr-header cancels Google button work when it disconnects', async ()
       },
     },
   };
-  global.requestNonce = function requestNonce() {
-    nonceRequestCalls += 1;
-    return Promise.reject(new Error('unexpected background nonce request'));
-  };
+  const requests = installTAuthService({});
 
-  try {
-    loadLibrary();
-    const harness = createHeaderElementHarness();
-    const headerElement = harness.element;
-    setGoogleAuthConfig(headerElement, {
-      googleClientId: 'header-race-site',
-      googleLoginPath: '/auth/login',
-      tenantId: 'tenant-race',
-    });
+  loadLibrary();
+  const harness = createHeaderElementHarness();
+  const headerElement = harness.element;
+  setGoogleAuthConfig(headerElement, {
+    googleClientId: 'header-race-site',
+    googleLoginPath: '/auth/login',
+    tenantId: 'tenant-race',
+  });
 
-    headerElement.connectedCallback();
-    headerElement.disconnectedCallback();
-    await flushAsync();
-    await flushAsync();
+  headerElement.connectedCallback();
+  headerElement.disconnectedCallback();
+  await flushAsync();
+  await flushAsync();
 
-    const headerErrorEvents = headerElement.__dispatchedEvents.filter(
-      function filterHeaderError(entry) {
-        return entry.type === 'mpr-ui:header:error';
-      },
-    );
-    assert.deepEqual(callOrder, [], 'disconnected header does not initialize or render GIS');
-    assert.equal(nonceRequestCalls, 0, 'disconnected header does not request a nonce');
-    assert.equal(headerErrorEvents.length, 0, 'disconnect emits no hidden header errors');
-  } finally {
-    delete global.requestNonce;
-  }
+  const headerErrorEvents = headerElement.__dispatchedEvents.filter(
+    function filterHeaderError(entry) {
+      return entry.type === 'mpr-ui:header:error';
+    },
+  );
+  assert.deepEqual(callOrder, [], 'disconnected header does not initialize or render GIS');
+  assert.deepEqual(requests, [], 'disconnected header does not request a nonce');
+  assert.equal(headerErrorEvents.length, 0, 'disconnect emits no hidden header errors');
 });
 
 test('mpr-header rebinds auth endpoints when tauth-url changes after first render', async () => {
   resetEnvironment();
-  const initAuthCalls = [];
   const fetchCalls = [];
   const exchangePayloads = [];
   const initializeCalls = [];
@@ -1712,16 +1703,13 @@ test('mpr-header rebinds auth endpoints when tauth-url changes after first rende
       },
     },
   };
-  global.initAuthClient = function initAuthClient(config) {
-    initAuthCalls.push(config);
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
+  installRestoreHint({ tauthUrl: 'http://localhost:8080', tenantId: 'tenant-demo' });
   global.fetch = function fetch(url, init) {
     fetchCalls.push(String(url));
     const pathname = new URL(String(url), 'http://fallback-origin.test').pathname;
+    if (pathname === '/auth/session') {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
     if (pathname === '/auth/google') {
       exchangePayloads.push(JSON.parse(init.body));
       return Promise.resolve({
@@ -1774,11 +1762,6 @@ test('mpr-header rebinds auth endpoints when tauth-url changes after first rende
     'http://localhost:8080',
     'updated TAuth origin replaces the initial same-origin base URL',
   );
-  assert.equal(
-    initAuthCalls[initAuthCalls.length - 1] && initAuthCalls[initAuthCalls.length - 1].baseUrl,
-    'http://localhost:8080',
-    'initAuthClient reboots with the updated base URL',
-  );
   assert.equal(initializeCalls.length, 1, 'unchanged Google config reuses its initialization');
   assert.equal(
     initializeCalls[0].nonce,
@@ -1791,6 +1774,7 @@ test('mpr-header rebinds auth endpoints when tauth-url changes after first rende
     fetchCalls,
     [
       '/auth/nonce',
+      'http://localhost:8080/auth/session',
       'http://localhost:8080/auth/nonce',
       'http://localhost:8080/auth/google',
     ],
@@ -1803,96 +1787,6 @@ test('mpr-header rebinds auth endpoints when tauth-url changes after first rende
   );
 });
 
-test('mpr-header keeps receiving auth callbacks after tauth-url rebinding when TAuth retains the original callbacks', async () => {
-  resetEnvironment();
-  const authenticatedProfile = {
-    display: 'Ada Lovelace',
-    given_name: 'Ada',
-    avatar_url: 'https://cdn.example.com/ada.png',
-    user_email: 'ada@example.com',
-  };
-  let retainedCallbacks = null;
-  global.location = { origin: 'http://fallback-origin.test' };
-  global.google = {
-    accounts: {
-      id: {
-        renderButton() {},
-        initialize() {},
-        prompt() {},
-      },
-    },
-  };
-  global.initAuthClient = function initAuthClient(config) {
-    if (!retainedCallbacks) {
-      retainedCallbacks = config;
-    }
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.fetch = function fetch() {
-    return Promise.resolve({
-      ok: true,
-      json: function json() {
-        return Promise.resolve({ nonce: 'updated-nonce-token' });
-      },
-    });
-  };
-
-  loadLibrary();
-  const harness = createHeaderElementHarness();
-  const headerElement = harness.element;
-  setGoogleAuthConfig(headerElement, {
-    googleClientId: 'docker-demo-site',
-    tauthUrl: '',
-    tenantId: 'tenant-demo',
-  });
-
-  headerElement.connectedCallback();
-  await flushAsync();
-  await flushAsync();
-
-  assert.ok(retainedCallbacks, 'initial auth callbacks registered with initAuthClient');
-
-  setGoogleAuthConfig(headerElement, {
-    googleClientId: 'docker-demo-site',
-    tauthUrl: 'http://localhost:8080',
-    tenantId: 'tenant-demo',
-  });
-  await flushAsync();
-  await flushAsync();
-
-  retainedCallbacks.onAuthenticated(authenticatedProfile);
-  await flushAsync();
-
-  const controller = headerElement.__headerController;
-  assert.ok(controller, 'header controller initialized');
-  const authController =
-    controller && typeof controller.getAuthController === 'function'
-      ? controller.getAuthController()
-      : null;
-  assert.ok(authController, 'auth controller attached to header');
-  assert.deepEqual(
-    authController.state.profile,
-    authenticatedProfile,
-    'existing TAuth callbacks still authenticate the header after auth-config rebinding',
-  );
-  assert.equal(
-    harness.root.classList.contains('mpr-header--authenticated'),
-    true,
-    'header view refreshes when the retained TAuth callback reports authentication',
-  );
-  const authenticatedEvents = headerElement.__dispatchedEvents.filter(
-    (eventEntry) => eventEntry.type === 'mpr-ui:auth:authenticated',
-  );
-  assert.equal(
-    authenticatedEvents.length,
-    1,
-    'header emits an authenticated event when the retained callback reports authentication',
-  );
-});
-
 test('createAuthHeader ignores an in-flight credential exchange after tauth-url change', async () => {
   resetEnvironment();
   const library = loadLibrary();
@@ -1902,9 +1796,8 @@ test('createAuthHeader ignores an in-flight credential exchange after tauth-url 
     avatar_url: 'https://cdn.example.com/dorothy.png',
     user_email: 'dorothy@example.com',
   };
-  const exchangeTenantCalls = [];
-  let currentTenantId = null;
-  let resolveExchangeProfile;
+  const exchange = createDeferred();
+  const requests = installTAuthService({ '/auth/login': exchange.promise });
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
     accounts: {
@@ -1914,21 +1807,6 @@ test('createAuthHeader ignores an in-flight credential exchange after tauth-url 
         prompt() {},
       },
     },
-  };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.setAuthTenantId = function setAuthTenantId(tenantId) {
-    currentTenantId = tenantId;
-  };
-  global.exchangeGoogleCredential = function exchangeGoogleCredential() {
-    exchangeTenantCalls.push(currentTenantId);
-    return new Promise(function waitForExchange(resolve) {
-      resolveExchangeProfile = resolve;
-    });
   };
 
   const hostElement = attachHostApi(new global.HTMLElement(), new Map());
@@ -1948,8 +1826,8 @@ test('createAuthHeader ignores an in-flight credential exchange after tauth-url 
   await flushAsync();
 
   assert.deepEqual(
-    exchangeTenantCalls,
-    ['tenant-alpha'],
+    requests,
+    [{ url: 'http://localhost:8080/auth/login', path: '/auth/login', tenantId: 'tenant-alpha' }],
     'credential exchange starts against the original tenant configuration',
   );
 
@@ -1961,7 +1839,7 @@ test('createAuthHeader ignores an in-flight credential exchange after tauth-url 
   await flushAsync();
   await flushAsync();
 
-  resolveExchangeProfile(authenticatedProfile);
+  exchange.resolve(authenticatedProfile);
   await exchangePromise;
   await flushAsync();
 
@@ -2009,10 +1887,6 @@ test('B062: public auth controller omits programmatic Google One Tap methods', (
 
 test('createAuthHeader prepares GIS with a nonce only when a Google button requests it', async () => {
   resetEnvironment();
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
   const library = loadLibrary();
   const authenticatedProfile = {
     display: 'Katherine Johnson',
@@ -2114,10 +1988,6 @@ test('createAuthHeader prepares GIS with a nonce only when a Google button reque
 
 test('createAuthHeader stays idle until a Google button requests a nonce', async () => {
   resetEnvironment();
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
   const library = loadLibrary();
   const authenticatedProfile = { user_email: 'ada@example.com' };
   const initializeCalls = [];
@@ -2247,10 +2117,6 @@ test('createAuthHeader stays idle until a Google button requests a nonce', async
 
 test('createAuthHeader rejects credential callbacks without an attempt nonce', async () => {
   resetEnvironment();
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
   const library = loadLibrary();
   const initializeCalls = [];
   const requestedPaths = [];
@@ -2299,10 +2165,6 @@ test('createAuthHeader rejects credential callbacks without an attempt nonce', a
 
 test('createAuthHeader skips fallback profile probes for fresh anonymous config-first bootstrap', async () => {
   resetEnvironment();
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
   const library = loadLibrary();
   const requestedPaths = [];
 
@@ -2340,10 +2202,6 @@ test('createAuthHeader skips fallback profile probes for fresh anonymous config-
 
 test('createAuthHeader restores the fallback profile from the TAuth session endpoint', async () => {
   resetEnvironment();
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
   const library = loadLibrary();
   const requestedPaths = [];
   const restoreHintKey = 'tauth.restore.v1:http%3A%2F%2Flocalhost%3A8080:tenant-alpha';
@@ -2427,10 +2285,6 @@ test('createAuthHeader restores the fallback profile from the TAuth session endp
 
 test('createAuthHeader clears a stale TAuth restore hint from an anonymous session status', async () => {
   resetEnvironment();
-  delete global.initAuthClient;
-  delete global.getCurrentUser;
-  delete global.requestNonce;
-  delete global.exchangeGoogleCredential;
   const library = loadLibrary();
   const requestedPaths = [];
   const restoreHintKey = 'tauth.restore.v1:http%3A%2F%2Flocalhost%3A8080:tenant-alpha';
@@ -2504,12 +2358,6 @@ test('createAuthHeader rejects tenant changes after initialization', async () =>
       },
     },
   };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
 
   const hostElement = attachHostApi(new global.HTMLElement(), new Map());
   const authController = library.createAuthHeader(hostElement, createGoogleAuthConfig({
@@ -2558,9 +2406,11 @@ test('createAuthHeader ignores stale GIS callbacks after tauth-url change', asyn
     user_email: 'mary@example.com',
   };
   const initializeCalls = [];
-  const exchangeTenantCalls = [];
-  let currentTenantId = null;
-  let nonceCounter = 0;
+  const requests = installTAuthService({
+    '/auth/nonce': { nonce: 'nonce-token' },
+    '/auth/login': authenticatedProfile,
+  });
+  const readExchanges = () => requests.filter((request) => request.path === '/auth/login');
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
     accounts: {
@@ -2572,28 +2422,6 @@ test('createAuthHeader ignores stale GIS callbacks after tauth-url change', asyn
         prompt() {},
       },
     },
-  };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.fetch = function fetch() {
-    nonceCounter += 1;
-    return Promise.resolve({
-      ok: true,
-      json: function json() {
-        return Promise.resolve({ nonce: 'nonce-token-' + String(nonceCounter) });
-      },
-    });
-  };
-  global.setAuthTenantId = function setAuthTenantId(tenantId) {
-    currentTenantId = tenantId;
-  };
-  global.exchangeGoogleCredential = function exchangeGoogleCredential() {
-    exchangeTenantCalls.push(currentTenantId);
-    return Promise.resolve(authenticatedProfile);
   };
 
   const hostElement = attachHostApi(new global.HTMLElement(), new Map());
@@ -2630,7 +2458,7 @@ test('createAuthHeader ignores stale GIS callbacks after tauth-url change', asyn
   await flushAsync();
 
   assert.deepEqual(
-    exchangeTenantCalls,
+    readExchanges(),
     [],
     'stale GIS callbacks do not start credential exchange after auth options change',
   );
@@ -2645,8 +2473,8 @@ test('createAuthHeader ignores stale GIS callbacks after tauth-url change', asyn
   await flushAsync();
 
   assert.deepEqual(
-    exchangeTenantCalls,
-    ['tenant-alpha'],
+    readExchanges(),
+    [{ url: 'http://localhost:9090/auth/login', path: '/auth/login', tenantId: 'tenant-alpha' }],
     'current GIS callback exchanges credentials against the initialized tenant configuration',
   );
   assert.deepEqual(
@@ -2678,21 +2506,15 @@ test('MU-432: mpr-header recovers authenticated state from the current session o
       },
     },
   };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(recoveredProfile);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
+  installTAuthService({ '/auth/session': recoveredProfile });
 
   loadLibrary();
   const harness = createHeaderElementHarness();
   const headerElement = harness.element;
-  setGoogleAuthConfig(headerElement, {
+  installRestoreHint(setGoogleAuthConfig(headerElement, {
     googleClientId: 'docker-demo-site',
     tenantId: 'tenant-demo',
-  });
+  }));
 
   headerElement.connectedCallback();
   await flushAsync();
@@ -2731,7 +2553,7 @@ test('MU-432: mpr-header recovers authenticated state from the current session o
   );
 });
 
-test('MU-432: mpr-header ignores a recovered profile after an unauthenticated callback', async () => {
+test('MU-432: mpr-header ignores a recovered profile after a sign-out', async () => {
   resetEnvironment();
   const staleProfile = {
     display: 'Grace Hopper',
@@ -2739,9 +2561,8 @@ test('MU-432: mpr-header ignores a recovered profile after an unauthenticated ca
     avatar_url: 'https://cdn.example.com/grace.png',
     user_email: 'grace@example.com',
   };
-  let authCallbacks = null;
-  let currentUserCallCount = 0;
-  let resolveRecoveredProfile;
+  const recovery = createDeferred();
+  const requests = installTAuthService({ '/auth/session': recovery.promise, '/auth/logout': null });
   global.google = {
     accounts: {
       id: {
@@ -2751,40 +2572,19 @@ test('MU-432: mpr-header ignores a recovered profile after an unauthenticated ca
       },
     },
   };
-  global.initAuthClient = function initAuthClient(config) {
-    authCallbacks = config;
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    currentUserCallCount += 1;
-    return new Promise(function waitForProfile(resolve) {
-      resolveRecoveredProfile = resolve;
-    });
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
 
   loadLibrary();
   const harness = createHeaderElementHarness();
   const headerElement = harness.element;
-  setGoogleAuthConfig(headerElement, {
+  installRestoreHint(setGoogleAuthConfig(headerElement, {
     googleClientId: 'docker-demo-site',
     tenantId: 'tenant-demo',
-  });
+  }));
 
   headerElement.connectedCallback();
   await flushAsync();
 
-  assert.ok(authCallbacks, 'auth callbacks registered with initAuthClient');
-  assert.equal(
-    currentUserCallCount,
-    1,
-    'bootstrap requested the current user before any auth callback resolved',
-  );
-
-  authCallbacks.onUnauthenticated();
-  resolveRecoveredProfile(staleProfile);
-  await flushAsync();
-  await flushAsync();
+  assert.equal(requests[0].path, '/auth/session');
 
   const controller = headerElement.__headerController;
   assert.ok(controller, 'header controller initialized');
@@ -2793,15 +2593,19 @@ test('MU-432: mpr-header ignores a recovered profile after an unauthenticated ca
       ? controller.getAuthController()
       : null;
   assert.ok(authController, 'auth controller attached to header');
+  const signedOut = authController.signOut();
+  recovery.resolve(staleProfile);
+  await signedOut;
+  await flushAsync();
   assert.equal(
     authController.state.profile,
     null,
-    'stale profile recovery does not overwrite an unauthenticated callback',
+    'stale profile recovery does not overwrite a sign-out',
   );
   assert.equal(
     harness.root.classList.contains('mpr-header--authenticated'),
     false,
-    'header root stays unauthenticated after the auth watcher reports sign-out',
+    'header root stays unauthenticated after the sign-out',
   );
 
   const authenticatedEvents = headerElement.__dispatchedEvents.filter(
@@ -2810,7 +2614,7 @@ test('MU-432: mpr-header ignores a recovered profile after an unauthenticated ca
   assert.equal(
     authenticatedEvents.length,
     0,
-    'no authenticated event is emitted after an unauthenticated callback',
+    'no authenticated event is emitted after the sign-out',
   );
 });
 
@@ -2823,8 +2627,9 @@ test('MU-434: createAuthHeader reflects pending auth states on the host element'
     avatar_url: 'https://cdn.example.com/katherine.png',
     user_email: 'katherine@example.com',
   };
-  let resolveBootstrapInit;
-  let resolveCredentialExchange;
+  const restoredSession = createDeferred();
+  const exchange = createDeferred();
+  installTAuthService({ '/auth/session': restoredSession.promise, '/auth/login': exchange.promise });
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
     accounts: {
@@ -2835,33 +2640,21 @@ test('MU-434: createAuthHeader reflects pending auth states on the host element'
       },
     },
   };
-  global.initAuthClient = function initAuthClient() {
-    return new Promise(function waitForBootstrap(resolve) {
-      resolveBootstrapInit = resolve;
-    });
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
-  global.exchangeGoogleCredential = function exchangeGoogleCredential() {
-    return new Promise(function waitForExchange(resolve) {
-      resolveCredentialExchange = resolve;
-    });
-  };
 
   const hostElement = attachHostApi(new global.HTMLElement(), new Map());
-  const authController = library.createAuthHeader(hostElement, createGoogleAuthConfig({
+  const authConfig = createGoogleAuthConfig({
     googleClientId: 'transition-site',
     tauthUrl: 'http://localhost:8080',
     googleLoginPath: '/auth/login',
     tenantId: 'tenant-transition',
-  }));
+  });
+  installRestoreHint(authConfig);
+  const authController = library.createAuthHeader(hostElement, authConfig);
 
   assert.equal(
     authController.state.status,
     'bootstrapping',
-    'controller starts in the bootstrapping state while initAuthClient is unresolved',
+    'controller starts in the bootstrapping state while the session request has no answer',
   );
   assert.equal(
     hostElement.getAttribute('data-mpr-auth-status'),
@@ -2869,7 +2662,7 @@ test('MU-434: createAuthHeader reflects pending auth states on the host element'
     'host element reflects the bootstrapping status',
   );
 
-  resolveBootstrapInit();
+  restoredSession.resolve(null);
   await flushAsync();
   await flushAsync();
 
@@ -2900,7 +2693,7 @@ test('MU-434: createAuthHeader reflects pending auth states on the host element'
     'host element reflects the authenticating status',
   );
 
-  resolveCredentialExchange(authenticatedProfile);
+  exchange.resolve(authenticatedProfile);
   await exchangePromise;
   await flushAsync();
 
@@ -2933,12 +2726,6 @@ test('MPRUI.testing drives mounted header auth state through the auth controller
         prompt() {},
       },
     },
-  };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
   };
 
   const library = loadLibrary();
@@ -3095,7 +2882,8 @@ test('MU-434: mpr-header holds the auth transition screen until the configured a
     avatar_url: 'https://cdn.example.com/annie.png',
     user_email: 'annie@example.com',
   };
-  let resolveCredentialExchange;
+  const exchange = createDeferred();
+  installTAuthService({ '/auth/google': exchange.promise });
   global.location = { origin: 'http://fallback-origin.test' };
   global.google = {
     accounts: {
@@ -3105,18 +2893,6 @@ test('MU-434: mpr-header holds the auth transition screen until the configured a
         prompt() {},
       },
     },
-  };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
-  global.exchangeGoogleCredential = function exchangeGoogleCredential() {
-    return new Promise(function waitForExchange(resolve) {
-      resolveCredentialExchange = resolve;
-    });
   };
 
   loadLibrary();
@@ -3152,7 +2928,7 @@ test('MU-434: mpr-header holds the auth transition screen until the configured a
   }, 'transition-nonce');
   await flushAsync();
 
-  resolveCredentialExchange(authenticatedProfile);
+  exchange.resolve(authenticatedProfile);
   await exchangePromise;
   await flushAsync();
   await flushAsync();
@@ -3217,7 +2993,8 @@ test('mpr-header redirects after sign-in and holds the auth transition while nav
     avatar_url: 'https://cdn.example.com/mary.png',
     user_email: 'mary@example.com',
   };
-  let resolveCredentialExchange;
+  const exchange = createDeferred();
+  installTAuthService({ '/auth/google': exchange.promise });
   const locationCalls = [];
   global.location = {
     origin: 'http://fallback-origin.test',
@@ -3233,18 +3010,6 @@ test('mpr-header redirects after sign-in and holds the auth transition while nav
         prompt() {},
       },
     },
-  };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
-  global.exchangeGoogleCredential = function exchangeGoogleCredential() {
-    return new Promise(function waitForExchange(resolve) {
-      resolveCredentialExchange = resolve;
-    });
   };
 
   loadLibrary();
@@ -3286,7 +3051,7 @@ test('mpr-header redirects after sign-in and holds the auth transition while nav
     'transition screen appears while credential exchange is in flight',
   );
 
-  resolveCredentialExchange(authenticatedProfile);
+  exchange.resolve(authenticatedProfile);
   await exchangePromise;
   await flushAsync();
   await flushAsync();
@@ -3317,13 +3082,6 @@ test('F007: password login uses the owning header post-sign-in redirect', async 
       locationCalls.push(url);
     },
   };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
   global.fetch = function submitPasswordLogin() {
     return Promise.resolve({
       ok: true,
@@ -3386,13 +3144,6 @@ test('mpr-header does not redirect for app-dispatched auth events', async () => 
       },
     },
   };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
 
   loadLibrary();
   const harness = createHeaderElementHarness();
@@ -3465,21 +3216,15 @@ test('mpr-header does not apply sign-in redirect on restored authenticated sessi
       },
     },
   };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(authenticatedProfile);
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
+  installTAuthService({ '/auth/session': authenticatedProfile });
 
   loadLibrary();
   const harness = createHeaderElementHarness();
   const headerElement = harness.element;
-  setGoogleAuthConfig(headerElement, {
+  installRestoreHint(setGoogleAuthConfig(headerElement, {
     googleClientId: 'restore-site',
     tenantId: 'tenant-restore',
-  });
+  }));
   headerElement.setAttribute('sign-in-redirect-url', '/app');
   headerElement.setAttribute(
     'auth-transition',
@@ -4419,7 +4164,6 @@ test('B059: mpr-login-button renders the official Google button with a nonce', a
 
 test('mpr-login-button rebinds auth endpoints when tauth-url changes after first render', async () => {
   resetEnvironment();
-  const initAuthCalls = [];
   const fetchCalls = [];
   const exchangePayloads = [];
   const initializeCalls = [];
@@ -4436,16 +4180,13 @@ test('mpr-login-button rebinds auth endpoints when tauth-url changes after first
     },
   };
   global.google = googleStub;
-  global.initAuthClient = function initAuthClient(config) {
-    initAuthCalls.push(config);
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
+  installRestoreHint({ tauthUrl: 'http://localhost:8080', tenantId: 'tenant-login' });
   global.fetch = function fetch(url, init) {
     fetchCalls.push(String(url));
     const pathname = new URL(String(url), 'http://fallback-origin.test').pathname;
+    if (pathname === '/auth/session') {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
     if (pathname === '/auth/login') {
       exchangePayloads.push(JSON.parse(init.body));
       return Promise.resolve({
@@ -4491,11 +4232,6 @@ test('mpr-login-button rebinds auth endpoints when tauth-url changes after first
     'http://localhost:8080',
     'login button auth controller adopts the updated TAuth origin',
   );
-  assert.equal(
-    initAuthCalls[initAuthCalls.length - 1] && initAuthCalls[initAuthCalls.length - 1].baseUrl,
-    'http://localhost:8080',
-    'login button restarts initAuthClient with the updated base URL',
-  );
   assert.equal(initializeCalls.length, 1, 'unchanged Google config reuses its initialization');
   assert.equal(
     initializeCalls[0].nonce,
@@ -4509,6 +4245,7 @@ test('mpr-login-button rebinds auth endpoints when tauth-url changes after first
     fetchCalls,
     [
       '/auth/nonce',
+      'http://localhost:8080/auth/session',
       'http://localhost:8080/auth/nonce',
       'http://localhost:8080/auth/login',
     ],
@@ -4518,86 +4255,6 @@ test('mpr-login-button rebinds auth endpoints when tauth-url changes after first
     exchangePayloads,
     [{ google_id_token: 'updated-login-token', nonce_token: 'updated-login-nonce' }],
     'login button pairs the updated nonce with the credential exchange',
-  );
-});
-
-test('mpr-login-button keeps receiving auth callbacks after tauth-url rebinding when TAuth retains the original callbacks', async () => {
-  resetEnvironment();
-  const authenticatedProfile = {
-    display: 'Katherine Johnson',
-    given_name: 'Katherine',
-    avatar_url: 'https://cdn.example.com/katherine.png',
-    user_email: 'katherine@example.com',
-  };
-  let retainedCallbacks = null;
-  global.location = { origin: 'http://fallback-origin.test' };
-  const googleStub = {
-    accounts: {
-      id: {
-        renderButton() {},
-        initialize() {},
-        prompt() {},
-      },
-    },
-  };
-  global.google = googleStub;
-  global.initAuthClient = function initAuthClient(config) {
-    if (!retainedCallbacks) {
-      retainedCallbacks = config;
-    }
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
-  global.fetch = function fetch() {
-    return Promise.resolve({
-      ok: true,
-      json: function json() {
-        return Promise.resolve({ nonce: 'updated-login-nonce' });
-      },
-    });
-  };
-
-  loadLibrary();
-  const { element } = createLoginButtonHarness(googleStub);
-  setGoogleAuthConfig(element, {
-    googleClientId: 'custom-site',
-    googleLoginPath: '/auth/login',
-    tauthUrl: '',
-    tenantId: 'tenant-login',
-  });
-  element.connectedCallback();
-  await flushAsync();
-  await flushAsync();
-
-  assert.ok(retainedCallbacks, 'initial login button auth callbacks registered');
-
-  setGoogleAuthConfig(element, {
-    googleClientId: 'custom-site',
-    googleLoginPath: '/auth/login',
-    tenantId: 'tenant-login',
-  });
-  await flushAsync();
-  await flushAsync();
-
-  retainedCallbacks.onAuthenticated(authenticatedProfile);
-  await flushAsync();
-
-  const authController = element.__authController;
-  assert.ok(authController, 'login button auth controller initialized');
-  assert.deepEqual(
-    authController.state.profile,
-    authenticatedProfile,
-    'existing TAuth callbacks still authenticate the login button after tauth-url rebinding',
-  );
-  const authenticatedEvents = element.__dispatchedEvents.filter(
-    (eventEntry) => eventEntry.type === 'mpr-ui:auth:authenticated',
-  );
-  assert.equal(
-    authenticatedEvents.length,
-    1,
-    'login button emits an authenticated event when the retained callback reports authentication',
   );
 });
 
@@ -4646,12 +4303,6 @@ test('mpr-login-button rejects tenant changes after first render', async () => {
   };
   global.google = googleStub;
   global.location = { origin: 'http://fallback-origin.test' };
-  global.initAuthClient = function initAuthClient() {
-    return Promise.resolve();
-  };
-  global.getCurrentUser = function getCurrentUser() {
-    return Promise.resolve(null);
-  };
   global.fetch = function fetch() {
     return Promise.resolve({
       ok: true,
@@ -5165,33 +4816,12 @@ test('F016: a late session response leaves a pending redirect unchanged', async 
   }
 });
 
-test('F016: a TAuth client callback without a session keeps a pending redirect', async () => {
-  resetEnvironment();
-  global.location = { origin: 'https://app.example.test', assign() {} };
-  installStorageStub();
-  let client;
-  global.initAuthClient = (config) => {
-    client = config;
-    return new Promise(() => {});
-  };
-  const library = loadLibrary();
-  const controller = library.createAuthHeader(
-    attachHostApi(new global.HTMLElement(), new Map()),
-    createAppleAuthConfig({ appleReturnTo: '/app/' }),
-  );
-  await flushAsync();
-  await controller.startAppleSignIn();
-  client.onUnauthenticated();
-  assert.equal(controller.state.status, 'authenticating');
-  controller.destroy();
-});
-
 test('F016: a Google nonce response leaves a pending Apple redirect disabled', async () => {
   resetEnvironment();
   global.location = { origin: 'https://app.example.test', assign() {} };
   installStorageStub();
-  let resolveNonce;
-  global.requestNonce = () => new Promise((resolve) => { resolveNonce = resolve; });
+  const nonce = createDeferred();
+  installTAuthService({ '/auth/nonce': nonce.promise });
   global.google = { accounts: { id: { initialize() {}, renderButton() {} } } };
   loadLibrary();
   const { element, buttonHost, renderCalls } = createLoginButtonHarness(global.google);
@@ -5201,7 +4831,7 @@ test('F016: a Google nonce response leaves a pending Apple redirect disabled', a
   const apple = getStubNodeByAttribute(buttonHost, 'data-mpr-auth-action', 'apple');
   apple.dispatchEvent({ type: 'click' });
   await flushAsync();
-  resolveNonce('nonce');
+  nonce.resolve({ nonce: 'nonce' });
   await flushAsync();
   assert.equal(renderCalls.length, 1);
   assert.equal(apple.disabled, true);
@@ -5735,7 +5365,14 @@ test('mpr-footer sticky attribute controls root sticky dataset', () => {
   assert.notEqual(spacer.style.height, '0px', 'sticky spacer reserves footer height when sticky is true');
 });
 
-test('mpr-user renders avatar modes from TAuth profile data', () => {
+const MENU_PROFILE = Object.freeze({
+  display: 'Ada Lovelace',
+  given_name: 'Ada',
+  avatar_url: 'https://cdn.example.com/avatar.png',
+  user_email: 'ada@example.com',
+});
+
+test('mpr-user renders avatar modes from TAuth profile data', async () => {
   const cases = [
     {
       label: 'avatar-only',
@@ -5767,33 +5404,23 @@ test('mpr-user renders avatar modes from TAuth profile data', () => {
     },
   ];
 
-  cases.forEach((testCase) => {
+  for (const testCase of cases) {
     resetEnvironment();
     loadLibrary();
-    global.getCurrentUser = function getCurrentUser() {
-      return {
-        display: 'Ada Lovelace',
-        given_name: 'Ada',
-        avatar_url: 'https://cdn.example.com/avatar.png',
-        user_email: 'ada@example.com',
-      };
-    };
-    global.logout = function logout() {
-      return Promise.resolve();
-    };
-    global.setAuthTenantId = function setAuthTenantId() {};
+    installTAuthService({ '/auth/session': MENU_PROFILE });
 
     const harness = createUserElementHarness();
     const element = harness.element;
     element.setAttribute('display-mode', testCase.displayMode);
     element.setAttribute('logout-url', '#signed-out');
     element.setAttribute('logout-label', 'Log out');
-    setGoogleAuthConfig(element);
+    installRestoreHint(setGoogleAuthConfig(element));
     if (testCase.customAvatarUrl) {
       element.setAttribute('avatar-url', testCase.customAvatarUrl);
     }
 
     element.connectedCallback();
+    await flushAsync();
 
     assert.equal(
       element.getAttribute('data-mpr-user-status'),
@@ -5810,31 +5437,25 @@ test('mpr-user renders avatar modes from TAuth profile data', () => {
       testCase.expectedAvatar,
       `${testCase.label}: renders expected avatar url`,
     );
-  });
+  }
 });
 
-test('mpr-user renders its default avatar for a provider profile without an avatar', () => {
+test('mpr-user renders its default avatar for a provider profile without an avatar', async () => {
   resetEnvironment();
   loadLibrary();
-  global.getCurrentUser = function getCurrentUser() {
-    return {
-      display: 'MPR UI Apple Demo User',
-      user_email: 'apple-demo@mprlab.local',
-    };
-  };
-  global.logout = function logout() {
-    return Promise.resolve();
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
+  installTAuthService({
+    '/auth/session': { display: 'MPR UI Apple Demo User', user_email: 'apple-demo@mprlab.local' },
+  });
 
   const harness = createUserElementHarness();
   const element = harness.element;
   element.setAttribute('display-mode', 'avatar');
   element.setAttribute('logout-url', '#signed-out');
   element.setAttribute('logout-label', 'Log out');
-  setGoogleAuthConfig(element);
+  installRestoreHint(setGoogleAuthConfig(element));
 
   element.connectedCallback();
+  await flushAsync();
 
   assert.equal(element.getAttribute('data-mpr-user-status'), 'authenticated');
   assert.match(
@@ -5847,18 +5468,6 @@ test('mpr-user renders its default avatar for a provider profile without an avat
 test('mpr-user renders menu items when configured', () => {
   resetEnvironment();
   loadLibrary();
-  global.getCurrentUser = function getCurrentUser() {
-    return {
-      display: 'Ada Lovelace',
-      given_name: 'Ada',
-      avatar_url: 'https://cdn.example.com/avatar.png',
-      user_email: 'ada@example.com',
-    };
-  };
-  global.logout = function logout() {
-    return Promise.resolve();
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
 
   const harness = createUserElementHarness();
   const element = harness.element;
@@ -5891,18 +5500,6 @@ test('mpr-user renders menu items when configured', () => {
 test('mpr-user dispatches menu-item events for action items', () => {
   resetEnvironment();
   loadLibrary();
-  global.getCurrentUser = function getCurrentUser() {
-    return {
-      display: 'Ada Lovelace',
-      given_name: 'Ada',
-      avatar_url: 'https://cdn.example.com/avatar.png',
-      user_email: 'ada@example.com',
-    };
-  };
-  global.logout = function logout() {
-    return Promise.resolve();
-  };
-  global.setAuthTenantId = function setAuthTenantId() {};
 
   const menuItems = [
     { label: 'Open settings', action: 'open-settings' },
@@ -5937,23 +5534,7 @@ test('mpr-user dispatches menu-item events for action items', () => {
 test('mpr-user toggles menu and triggers logout redirect', async () => {
   resetEnvironment();
   loadLibrary();
-  global.getCurrentUser = function getCurrentUser() {
-    return {
-      display: 'Ada Lovelace',
-      given_name: 'Ada',
-      avatar_url: 'https://cdn.example.com/avatar.png',
-      user_email: 'ada@example.com',
-    };
-  };
-  let logoutCalled = false;
-  global.logout = function logout() {
-    logoutCalled = true;
-    return Promise.resolve();
-  };
-  const tenantCalls = [];
-  global.setAuthTenantId = function setAuthTenantId(value) {
-    tenantCalls.push(value);
-  };
+  const requests = installTAuthService({ '/auth/session': MENU_PROFILE, '/auth/logout': null });
   const locationCalls = [];
   global.location = {
     assign: function assign(url) {
@@ -5966,9 +5547,10 @@ test('mpr-user toggles menu and triggers logout redirect', async () => {
   element.setAttribute('display-mode', 'avatar');
   element.setAttribute('logout-url', '#signed-out');
   element.setAttribute('logout-label', 'Log out');
-  setGoogleAuthConfig(element);
+  installRestoreHint(setGoogleAuthConfig(element));
 
   element.connectedCallback();
+  await flushAsync();
 
   harness.trigger.dispatchEvent({ type: 'click', preventDefault() {} });
   assert.equal(
@@ -5980,12 +5562,15 @@ test('mpr-user toggles menu and triggers logout redirect', async () => {
   harness.logoutButton.dispatchEvent({ type: 'click', preventDefault() {} });
   await flushAsync();
 
-  assert.equal(logoutCalled, true, 'logout helper invoked');
-  assert.deepEqual(locationCalls, ['#signed-out'], 'redirects to logout url');
-  assert.ok(
-    tenantCalls.indexOf('tenant-test') !== -1,
-    'tenant id configured before logout',
+  assert.deepEqual(
+    requests.map(({ path, tenantId }) => ({ path, tenantId })),
+    [
+      { path: '/auth/session', tenantId: 'tenant-test' },
+      { path: '/auth/logout', tenantId: 'tenant-test' },
+    ],
+    'the menu reads and ends the session of its tenant',
   );
+  assert.deepEqual(locationCalls, ['#signed-out'], 'redirects to logout url');
   const logoutEvent = element.__dispatchedEvents.find(
     (eventEntry) => eventEntry.type === 'mpr-user:logout',
   );
@@ -6078,13 +5663,6 @@ test('mpr-user validates required attributes', () => {
   cases.forEach((testCase) => {
     resetEnvironment();
     loadLibrary();
-    global.getCurrentUser = function getCurrentUser() {
-      return null;
-    };
-    global.logout = function logout() {
-      return Promise.resolve();
-    };
-    global.setAuthTenantId = function setAuthTenantId() {};
 
     const harness = createUserElementHarness();
     const element = harness.element;
@@ -6335,7 +5913,7 @@ test('B061: account panel renders the official nonce-bound Google link button', 
   const AccountPanelElement = global.customElements.get('mpr-account-panel');
   const authConfig = createPasswordAccountAuthConfig();
   const normalizedOptions = library.createAuthOptions(authConfig);
-  global.requestNonce = () => Promise.resolve('google-link-nonce');
+  installTAuthService({ '/auth/nonce': { nonce: 'google-link-nonce' } });
   const nonceController = library.createAuthHeader(
     attachHostApi(new global.HTMLElement(), new Map()), authConfig,
   );
@@ -6395,7 +5973,6 @@ test('B061: account panel renders the official nonce-bound Google link button', 
   ]);
   assert.equal(element.getAttribute('data-mpr-account-panel-status'), 'success');
   element.disconnectedCallback();
-  delete global.requestNonce;
   assert.equal(renderTarget.children.length, 0, 'disconnect clears the rendered GIS control');
 });
 

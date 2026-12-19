@@ -248,6 +248,10 @@ test.describe('Runtime configuration presentation ownership', () => {
     await page.route('https://auth.fixture.test/auth/**', async (route) => {
       const request = route.request();
       const requestUrl = new URL(request.url());
+      if (requestUrl.pathname === '/auth/nonce') {
+        await route.fallback();
+        return;
+      }
       const corsHeaders = {
         'access-control-allow-credentials': 'true',
         'access-control-allow-headers': 'content-type,x-requested-with,x-tauth-tenant',
@@ -299,7 +303,6 @@ test.describe('Runtime configuration presentation ownership', () => {
           window.__f007EventDetails.push({ name: eventName, detail: event.detail });
         });
       });
-      window.requestNonce = () => Promise.resolve('fixture-google-nonce');
       window.google = window.google || { accounts: { id: {} } };
       window.google.accounts = window.google.accounts || { id: {} };
       window.google.accounts.id = window.google.accounts.id || {};
@@ -495,10 +498,16 @@ test.describe('Runtime configuration presentation ownership', () => {
     });
     await visitConfigLoaderFixture(page);
     const requests = [];
+    let nonceCount = 0;
     await page.route('https://auth.fixture.test/auth/**', async (route) => {
       const request = route.request();
-      if (request.method() === 'POST') {
-        requests.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+      const { pathname } = new URL(request.url());
+      let responseBody = F007_PROFILE;
+      if (pathname === '/auth/nonce') {
+        if (request.method() === 'POST') nonceCount += 1;
+        responseBody = { nonce: 'review-nonce-' + nonceCount };
+      } else if (request.method() === 'POST') {
+        requests.push({ path: pathname, body: request.postDataJSON() });
       }
       await route.fulfill({
         status: request.method() === 'OPTIONS' ? 204 : 200,
@@ -508,15 +517,13 @@ test.describe('Runtime configuration presentation ownership', () => {
           'access-control-allow-headers': 'content-type,x-requested-with,x-tauth-tenant',
           'access-control-allow-methods': 'POST,OPTIONS',
         },
-        body: request.method() === 'OPTIONS' ? '' : JSON.stringify(F007_PROFILE),
+        body: request.method() === 'OPTIONS' ? '' : JSON.stringify(responseBody),
       });
     });
     await mountF007Component(page, 'mpr-password-auth', 'mode', 'login');
     await submitF007Form(page, { Email: 'fixture@example.com', Password: 'fixture-password' }, 'Sign in');
     requests.length = 0;
     await page.evaluate(() => {
-      let nonceCount = 0;
-      window.requestNonce = () => Promise.resolve('review-nonce-' + ++nonceCount);
       const originalRender = window.google.accounts.id.renderButton;
       window.google.accounts.id.renderButton = (target, options) => {
         originalRender(target, options);

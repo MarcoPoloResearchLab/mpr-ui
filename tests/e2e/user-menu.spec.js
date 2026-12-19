@@ -56,9 +56,8 @@ test.describe('User menu element', () => {
     const logoutButton = userHost.locator('[data-mpr-user="logout"]');
     await logoutButton.click();
 
-    const logoutCalled = await page.evaluate(() => Boolean(window.__mprUserLogoutCalled));
-    expect(logoutCalled).toBe(true);
     await expect(page).toHaveURL(/#signed-out$/);
+    expect(await page.evaluate(() => window.__mprUserLogoutCalled)).toBe(true);
   });
 
   test('MU-118: custom avatar mode uses supplied avatar url', async ({ page }) => {
@@ -246,30 +245,33 @@ test.describe('User menu element', () => {
   });
 });
 
-for (const failure of ['throw', 'reject']) {
-  test(`B077: ${failure} from logout keeps the avatar menu usable`, async ({ page }) => {
+for (const { failure, status, message } of [
+  { failure: 'a network failure', status: null, message: 'Logout service unavailable' },
+  { failure: 'a rejected request', status: 503, message: 'logout failed' },
+]) {
+  test(`B077: ${failure} of the logout keeps the avatar menu usable`, async ({ page }) => {
     await visitUserMenuFixture(page);
-    await page.evaluate((failureMode) => {
-      window.logout = () => {
-        const error = new Error('Logout service unavailable');
-        if (failureMode === 'throw') throw error;
-        return Promise.reject(error);
-      };
+    await page.evaluate((logoutStatus) => {
+      const answerRequest = window.fetch;
+      window.__mprUserLogoutStatus = logoutStatus;
+      window.fetch = (url) => (window.__mprUserLogoutStatus === null
+        ? Promise.reject(new Error('Logout service unavailable'))
+        : answerRequest(url));
       document.addEventListener('mpr-user:error', event => {
         window.__logoutError = event.detail.message;
       });
-    }, failure);
+    }, status);
     const user = page.locator('#fixture-user-avatar');
     const trigger = user.locator('[data-mpr-user="trigger"]');
     const before = await trigger.boundingBox();
     await trigger.click();
     await user.getByRole('menuitem', { name: 'Log out' }).click();
-    await expect.poll(() => page.evaluate(() => window.__logoutError)).toBe('Logout service unavailable');
+    await expect.poll(() => page.evaluate(() => window.__logoutError)).toBe(message);
     await expect(trigger).toBeVisible();
     expect(await trigger.boundingBox()).toEqual(before);
     await trigger.click();
     await expect(user.getByRole('menuitem', { name: 'Log out' })).toBeVisible();
-    await page.evaluate(() => { window.logout = () => Promise.resolve(); });
+    await page.evaluate(() => { window.__mprUserLogoutStatus = 204; });
     await user.getByRole('menuitem', { name: 'Log out' }).click();
     await expect(page).toHaveURL(/#avatar-only$/);
   });
@@ -278,12 +280,9 @@ for (const failure of ['throw', 'reject']) {
 for (const target of ['#fixture-header', '#missing-owner', '[', 'body']) {
   test(`F013: standalone user menu binds only to the declared auth target ${target}`, async ({ page }) => {
     await visitHeaderUserMenuOverflowFixture(page);
+    await expect(page.locator('#fixture-header')).toHaveAttribute('data-mpr-auth-status', 'authenticated');
     await page.evaluate((authTarget) => {
-      window.__menuProfileRequests = 0;
-      window.getCurrentUser = () => {
-        window.__menuProfileRequests += 1;
-        return null;
-      };
+      window.__mprSessionRequestCount = 0;
       const menu = document.createElement('mpr-user');
       menu.id = 'standalone-user';
       menu.setAttribute('auth-config', document.querySelector('#fixture-header').getAttribute('auth-config'));
@@ -304,6 +303,6 @@ for (const target of ['#fixture-header', '#missing-owner', '[', 'body']) {
       await expect(menu).toHaveAttribute('data-mpr-user-error', 'mpr-ui.user.invalid_auth_target');
       await expect(menu).toBeHidden();
     }
-    expect(await page.evaluate(() => window.__menuProfileRequests)).toBe(0);
+    expect(await page.evaluate(() => window.__mprSessionRequestCount)).toBe(0);
   });
 }

@@ -74,12 +74,6 @@ const GOOGLE_IDENTITY_STUB = String.raw`
   };
 
   identityNamespace.prompt = function promptIdentity() {};
-
-  if (typeof globalObject.requestNonce !== 'function') {
-    globalObject.requestNonce = function requestNonce() {
-      return Promise.resolve('fixture-google-nonce');
-    };
-  }
 })();
 `;
 const REPOSITORY_ROOT = join(__dirname, '../../..');
@@ -213,16 +207,27 @@ const AUTH_ONLY_RUNTIME_CONFIG = String.raw`environments:
 `;
 
 /**
+ * Answers nonce requests on a file fixture, which has no TAuth origin.
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<void>}
+ */
+async function answerNonceRequests(page) {
+  await page.addInitScript(() => {
+    const sendRequest = window.fetch.bind(window);
+    window.fetch = (url, init) => (String(url).endsWith('/auth/nonce')
+      ? Promise.resolve(Response.json({ nonce: 'fixture-google-nonce' }))
+      : sendRequest(url, init));
+  });
+}
+
+/**
  * Opens the workbench fixture while serving the local bundle/styles.
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<void>}
  */
 async function visitWorkbenchFixture(page) {
-  // TAuth nonce issuance is independent of the asynchronous Google SDK load.
-  await page.addInitScript(() => {
-    window.requestNonce = () => Promise.resolve('fixture-google-nonce');
-  });
   await Promise.all([
+    answerNonceRequests(page),
     routeLocalAsset(page, CDN_BUNDLE_URL, LOCAL_ASSETS.bundle, 'application/javascript'),
     routeLocalAsset(page, CDN_STYLES_URL, LOCAL_ASSETS.styles, 'text/css'),
     routeLocalAsset(page, GOOGLE_IDENTITY_URL, GOOGLE_IDENTITY_STUB, 'application/javascript'),
@@ -238,6 +243,7 @@ async function visitWorkbenchFixture(page) {
  */
 async function visitFullLayoutFixture(page) {
   await Promise.all([
+    answerNonceRequests(page),
     routeLocalAsset(page, CDN_BUNDLE_URL, LOCAL_ASSETS.bundle, 'application/javascript'),
     routeLocalAsset(page, CDN_STYLES_URL, LOCAL_ASSETS.styles, 'text/css'),
     routeLocalAsset(page, GOOGLE_IDENTITY_URL, GOOGLE_IDENTITY_STUB, 'application/javascript'),
@@ -253,6 +259,7 @@ async function visitFullLayoutFixture(page) {
  */
 async function visitHorizontalLinksFixture(page) {
   await Promise.all([
+    answerNonceRequests(page),
     routeLocalAsset(page, CDN_BUNDLE_URL, LOCAL_ASSETS.bundle, 'application/javascript'),
     routeLocalAsset(page, CDN_STYLES_URL, LOCAL_ASSETS.styles, 'text/css'),
     routeLocalAsset(page, GOOGLE_IDENTITY_URL, GOOGLE_IDENTITY_STUB, 'application/javascript'),
@@ -446,9 +453,6 @@ async function visitUserMenuFixture(page) {
  * @returns {Promise<void>}
  */
 async function visitAuthTransitionFixture(page) {
-  await page.addInitScript(() => {
-    window.requestNonce = () => Promise.resolve('fixture-google-nonce');
-  });
   await Promise.all([
     routeLocalAsset(page, CDN_BUNDLE_URL, LOCAL_ASSETS.bundle, 'application/javascript'),
     routeLocalAsset(page, CDN_STYLES_URL, LOCAL_ASSETS.styles, 'text/css'),

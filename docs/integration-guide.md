@@ -396,6 +396,8 @@ For a branded page, set the documented custom properties on the component or an 
 
 A session probe occurs only when a restore hint exists.
 
+Tabs on one app origin send their probes one at a time, because TAuth accepts each refresh token once. Sign-in and logout requests also wait for a probe in another tab, for at most 10 seconds. Wait for the unauthenticated event before the app leaves the page after a logout, because navigation can cancel a logout that is not sent yet. The probe requires the Web Locks API. Browsers supply this API only to secure origins, such as HTTPS origins and `localhost`. Without it, the controller emits `mpr-ui:auth:error` with the code `mpr-ui.auth.bootstrap_failed`, and the user must sign in again.
+
 A successful user-menu logout clears its owning header controller before the redirect.
 This also applies to a same-page fragment such as `#signed-out`.
 The shared controller clears its profile and invalidates previous authentication work after that logout completes.
@@ -419,10 +421,15 @@ After a failed check, the next return, connection, or account action repeats the
 
 The check requires the Web Locks API on the app origin.
 
-An account action waits for this check. A page without focus checks the session before each account action. If the user leaves the page or returns during the check, the action waits for a new check. The controller sends the action only when the session still belongs to the user who requested it. Otherwise it rejects the action with one of these codes:
+An account action waits for this check. A page without focus checks the session before each account action. If the user leaves the page or returns during the check, the action waits for a new check. The controller sends the action only when the session still belongs to the user who requested it.
+
+The `password-change`, `unlink`, and `disable` actions also wait for a session request in another tab, for at most 10 seconds. The controller does not send them without the Web Lock.
+
+The controller rejects an action that it cannot send with one of these codes:
 
 - `mpr-ui.auth.recovery_lifecycle_changed`: the session ended or belongs to a different user.
-- `mpr-ui.auth.session_recovery_failed` or `mpr-ui.auth.session_recovery_invalid_profile`: TAuth could not confirm the user.
+- `mpr-ui.auth.session_recovery_failed` or `mpr-ui.auth.session_recovery_invalid_profile`: TAuth could not confirm the user, or the wait for the Web Lock ended.
+- `mpr-ui.auth.recovery_lock_unavailable`: the app origin has no Web Locks API.
 
 `mpr-ui:auth:authenticated` can follow another `mpr-ui:auth:authenticated` without a sign-out between them. Compare `user_id` in the profile, and replace all data of the previous user when it changes.
 
@@ -454,7 +461,7 @@ document.addEventListener(
 );
 ```
 
-After an HTTP 401 response, `mpr-ui` sends one request to the configured session endpoint. One Web Lock coordinates this request between browser tabs.
+After an HTTP 401 response, `mpr-ui` sends one request to the configured session endpoint. One Web Lock coordinates this request between browser tabs. After a temporary failure, the page releases the lock before it repeats the request.
 
 A local generation record lets concurrent callers use the completed result. The record contains no profile, cookie, token, or credential.
 
