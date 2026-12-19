@@ -1,23 +1,29 @@
 // @ts-check
 'use strict';
 
-const { test, afterEach } = require('node:test');
+const { test, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { createLockManager, settle } = require('./support/web-locks');
 
 const BUNDLE_PATH = path.join(__dirname, '..', 'mpr-ui.js');
 const AUTH_ORIGIN = 'https://auth.example.test';
 const SESSION_PATH = '/auth/session';
 const PASSWORD_CHANGE_PATH = '/auth/account/password/change';
 const DISABLE_PATH = '/auth/account/disable';
+const UNLINK_PATH = '/auth/account/unlink';
+const PROFILE_PATH = '/auth/account/profile';
+const LOGOUT_PATH = '/auth/logout';
 const RECOVERY_SCOPE = [AUTH_ORIGIN, 'check-tenant', SESSION_PATH].map(encodeURIComponent).join(':');
+const RECOVERY_LOCK_NAME = 'mpr-ui:auth:recovery:v2:' + RECOVERY_SCOPE;
 const RECOVERY_RECORD_KEY = 'mpr-ui.auth.recovery.v2:' + RECOVERY_SCOPE;
 const RESTORE_HINT_KEY = 'tauth.restore.v1:' + encodeURIComponent(AUTH_ORIGIN) + ':check-tenant';
 const FIRST_USER = Object.freeze({ user_id: 'first-account', user_email: 'first@example.test', display: 'First Reader' });
 const SECOND_USER = Object.freeze({ user_id: 'second-account', user_email: 'second@example.test', display: 'Second Reader' });
 const PASSWORD_CHANGE = Object.freeze({ currentPassword: 'current-password', newPassword: 'new-password' });
+const NAME_CHANGE = Object.freeze({ displayName: 'First Reader' });
 const AUTH_EVENTS = ['mpr-ui:auth:authenticated', 'mpr-ui:auth:unauthenticated', 'mpr-ui:auth:error', 'mpr-ui:account:disabled'];
-const BROWSER_GLOBALS = ['MPRUI', 'window', 'document', 'navigator', 'localStorage', 'location', 'fetch', 'initAuthClient'];
+const BROWSER_GLOBALS = ['MPRUI', 'window', 'document', 'navigator', 'localStorage', 'location', 'fetch'];
 
 const originalGlobals = new Map(BROWSER_GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 
@@ -27,6 +33,7 @@ function setBrowserGlobal(name, value) {
 }
 
 afterEach(() => {
+  mock.restoreAll();
   for (const [name, descriptor] of originalGlobals) {
     delete globalThis[name];
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -37,7 +44,7 @@ function createAuthConfig(tauthUrl = AUTH_ORIGIN) {
   return {
     tauthUrl,
     tenantId: 'check-tenant',
-    logoutPath: '/auth/logout',
+    logoutPath: LOGOUT_PATH,
     sessionPath: SESSION_PATH,
     providers: {
       google: { enabled: true, clientId: 'check-client', loginPath: '/auth/google', noncePath: '/auth/nonce' },
@@ -52,11 +59,12 @@ function createAuthConfig(tauthUrl = AUTH_ORIGIN) {
       resetCompletePath: '/auth/password/reset/complete',
     },
     account: {
+      profilePath: PROFILE_PATH,
       passwordChangePath: PASSWORD_CHANGE_PATH,
       passwordLinkStartPath: '/auth/account/password/link/start',
       passwordLinkVerifyPath: '/auth/account/password/link/verify',
       googleLinkPath: '/auth/account/google/link',
-      unlinkPath: '/auth/account/unlink',
+      unlinkPath: UNLINK_PATH,
       disablePath: DISABLE_PATH,
     },
   };
@@ -70,14 +78,8 @@ function reply(status, body) {
 /** Handles the rejection of an action that the test completes later. @param {Promise<{ status: string }>} action */
 const outcomeOf = (action) => action.then((result) => result.status, (failure) => failure.code);
 
-/** Runs every promise callback that is ready. */
-const settle = () => new Promise((resolve) => setImmediate(resolve));
-
-/**
- * Mounts a controller for a signed-in user in a focused tab. The test supplies each TAuth response.
- * @param {{ withTauthClient?: boolean }} [options]
- */
-async function openTab(options = {}) {
+/** Mounts a controller for a signed-in user in a focused tab. The test supplies each TAuth response. */
+async function openTab() {
   delete require.cache[BUNDLE_PATH];
   delete globalThis['MPRUI'];
   require(BUNDLE_PATH);
@@ -86,7 +88,7 @@ async function openTab(options = {}) {
   const windowTarget = new EventTarget();
   const documentTarget = Object.assign(new EventTarget(), { hasFocus: () => page.isFocused });
   Object.defineProperty(documentTarget, 'hidden', { get: () => !page.isVisible });
-  const lockNames = [];
+  const locks = createLockManager();
   setBrowserGlobal('window', windowTarget);
   setBrowserGlobal('document', documentTarget);
   setBrowserGlobal('location', { origin: 'https://app.example.test' });
@@ -95,27 +97,23 @@ async function openTab(options = {}) {
     setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key),
   });
-  setBrowserGlobal('navigator', {
-    locks: {
-      request: async (name, ...rest) => {
-        lockNames.push(name);
-        return rest.at(-1)();
-      },
-    },
-  });
-  const bootstrapCalls = [];
-  if (options.withTauthClient) {
-    setBrowserGlobal('initAuthClient', async (config) => bootstrapCalls.push(config));
-  }
+  setBrowserGlobal('navigator', { locks });
   /** @type {{ path: string, respond: (response: Response) => Promise<void>, fail: () => Promise<void> }[]} */
   const requests = [];
-  setBrowserGlobal('fetch', (url) => new Promise((resolve, reject) => {
+  setBrowserGlobal('fetch', (url, init) => new Promise((resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(init.signal.reason));
     requests.push({
       path: new URL(String(url)).pathname,
       respond: (response) => { resolve(response); return settle(); },
       fail: () => { reject(new TypeError('network failure')); return settle(); },
     });
   }));
+  /** @type {AbortController[]} */
+  const timeLimits = [];
+  mock.method(AbortSignal, 'timeout', () => {
+    timeLimits.push(new AbortController());
+    return timeLimits.at(-1).signal;
+  });
   const events = [];
   const host = Object.assign(new EventTarget(), { setAttribute() {}, removeAttribute() {} });
   for (const name of AUTH_EVENTS) {
@@ -128,9 +126,13 @@ async function openTab(options = {}) {
   const tab = {
     controller,
     storage,
-    lockNames,
-    bootstrapCalls,
+    locks,
     requests,
+    /** Ends the newest wait or request that has a time limit. */
+    expireTimeLimit: () => {
+      timeLimits.at(-1).abort(new DOMException('The time limit ended', 'TimeoutError'));
+      return settle();
+    },
     events,
     paths: () => requests.map((request) => request.path),
     /** Chrome sends these events in this order when the user changes the tab. */
@@ -205,7 +207,7 @@ for (const { label, response, profile, status, events } of [
     tab.leave();
     await tab.comeBack();
     assert.deepEqual(tab.paths(), [SESSION_PATH]);
-    assert.deepEqual(tab.lockNames, ['mpr-ui:auth:recovery:v2:' + RECOVERY_SCOPE]);
+    assert.deepEqual(tab.locks.names, [RECOVERY_LOCK_NAME]);
     await (response ? tab.requests[0].respond(response()) : tab.requests[0].fail());
     assert.deepEqual(tab.controller.state.profile, profile);
     assert.equal(tab.controller.state.status, status);
@@ -228,10 +230,92 @@ test('a confirmed account needs no session request until the user leaves the pag
   await tab.reconnect();
   assert.deepEqual(tab.paths(), [SESSION_PATH]);
 
-  const pendingAction = tab.controller.performAccountAction('password-change', PASSWORD_CHANGE);
-  assert.deepEqual(tab.paths(), [SESSION_PATH, PASSWORD_CHANGE_PATH]);
+  const nameChange = tab.controller.performAccountAction('name-change', NAME_CHANGE);
+  assert.deepEqual(tab.paths(), [SESSION_PATH, PROFILE_PATH]);
   await tab.requests[1].respond(reply(200, FIRST_USER));
-  assert.deepEqual(await pendingAction, { action: 'password-change', status: 'updated' });
+  assert.deepEqual(await nameChange, { action: 'name-change', status: 'updated' });
+  const passwordChange = tab.controller.performAccountAction('password-change', PASSWORD_CHANGE);
+  await settle();
+  assert.deepEqual(tab.paths(), [SESSION_PATH, PROFILE_PATH, PASSWORD_CHANGE_PATH]);
+  await tab.requests[2].respond(reply(200, FIRST_USER));
+  assert.deepEqual(await passwordChange, { action: 'password-change', status: 'updated' });
+  tab.controller.destroy();
+});
+
+const SESSION_CHANGES = [
+  { action: 'password-change', request: PASSWORD_CHANGE, actionPath: PASSWORD_CHANGE_PATH, response: () => reply(200, FIRST_USER), status: 'updated' },
+  { action: 'unlink', request: { provider: 'google', providerId: 'first-google' }, actionPath: UNLINK_PATH, response: () => reply(200, FIRST_USER), status: 'updated' },
+  { action: 'disable', request: {}, actionPath: DISABLE_PATH, response: () => reply(204), status: 'disabled' },
+];
+
+for (const { action, request, actionPath, response, status } of SESSION_CHANGES) {
+  test(`${action} holds the lock until its answer`, async () => {
+    const tab = await openTab();
+    const finishRenewal = tab.locks.holdInAnotherTab(RECOVERY_LOCK_NAME);
+    const outcome = outcomeOf(tab.controller.performAccountAction(action, request));
+    await settle();
+    assert.deepEqual(tab.paths(), []);
+    await finishRenewal();
+    assert.deepEqual(tab.paths(), [actionPath]);
+    assert.equal(await tab.locks.isFree(RECOVERY_LOCK_NAME), false);
+    await tab.requests[0].respond(response());
+    assert.equal(await outcome, status);
+    assert.equal(await tab.locks.isFree(RECOVERY_LOCK_NAME), true);
+    tab.controller.destroy();
+  });
+
+  for (const { label, sessionUser, isSent } of [
+    { label: 'is sent for the same user', sessionUser: FIRST_USER, isSent: true },
+    { label: 'never reaches a user who signed in from another tab', sessionUser: SECOND_USER, isSent: false },
+  ]) {
+    test(`${action} that waits for the lock ${label}`, async () => {
+      const tab = await openTab();
+      const finishSignIn = tab.locks.holdInAnotherTab(RECOVERY_LOCK_NAME);
+      const outcome = outcomeOf(tab.controller.performAccountAction(action, request));
+      tab.leave();
+      await finishSignIn();
+      assert.deepEqual(tab.paths(), [SESSION_PATH]);
+      assert.equal(await tab.locks.isFree(RECOVERY_LOCK_NAME), false);
+      await tab.requests[0].respond(reply(200, sessionUser));
+      assert.deepEqual(tab.paths(), [SESSION_PATH, ...(isSent ? [actionPath] : [])]);
+      if (isSent) await tab.requests[1].respond(response());
+      assert.equal(await outcome, isSent ? status : 'mpr-ui.auth.recovery_lifecycle_changed');
+      tab.controller.destroy();
+    });
+  }
+
+  test(`${action} is not sent when the wait for the lock takes too long`, async () => {
+    const tab = await openTab();
+    const finishRenewal = tab.locks.holdInAnotherTab(RECOVERY_LOCK_NAME);
+    const outcome = outcomeOf(tab.controller.performAccountAction(action, request));
+    await tab.expireTimeLimit();
+    assert.equal(await outcome, 'mpr-ui.auth.session_recovery_failed');
+    await finishRenewal();
+    assert.deepEqual(tab.paths(), []);
+    assert.deepEqual(tab.controller.state.profile, FIRST_USER);
+    tab.controller.destroy();
+  });
+
+  test(`${action} without an answer frees the lock`, async () => {
+    const tab = await openTab();
+    const pendingAction = tab.controller.performAccountAction(action, request);
+    const failure = assert.rejects(pendingAction, /The time limit ended/);
+    await settle();
+    await tab.expireTimeLimit();
+    await failure;
+    assert.equal(await tab.locks.isFree(RECOVERY_LOCK_NAME), true);
+    assert.deepEqual(tab.controller.state.profile, FIRST_USER);
+    tab.controller.destroy();
+  });
+}
+
+test('a name change of a confirmed account does not wait for the lock', async () => {
+  const tab = await openTab();
+  tab.locks.holdInAnotherTab(RECOVERY_LOCK_NAME);
+  const outcome = outcomeOf(tab.controller.performAccountAction('name-change', NAME_CHANGE));
+  assert.deepEqual(tab.paths(), [PROFILE_PATH]);
+  await tab.requests[0].respond(reply(200, FIRST_USER));
+  assert.equal(await outcome, 'updated');
   tab.controller.destroy();
 });
 
@@ -273,14 +357,16 @@ test('a sign-in after a return to a signed-out page confirms the account', async
   tab.controller.setUnauthenticatedForTesting();
   tab.leave();
   await tab.comeBack();
+  await tab.requests[0].respond(reply(204));
   const pendingLogin = tab.controller.performPasswordAction('login', { email: FIRST_USER.user_email, password: 'first-password' });
+  await settle();
   const loginRequest = tab.requests.findIndex((request) => request.path === '/auth/password/login');
   await tab.requests[loginRequest].respond(reply(200, FIRST_USER));
   await pendingLogin;
   assert.deepEqual(tab.paths().slice(loginRequest + 1), [SESSION_PATH]);
   await tab.requests[loginRequest + 1].respond(reply(200, FIRST_USER));
-  void tab.controller.performAccountAction('password-change', PASSWORD_CHANGE).catch(() => {});
-  assert.equal(tab.paths().at(-1), PASSWORD_CHANGE_PATH);
+  void tab.controller.performAccountAction('name-change', NAME_CHANGE).catch(() => {});
+  assert.equal(tab.paths().at(-1), PROFILE_PATH);
   tab.controller.destroy();
 });
 
@@ -313,17 +399,17 @@ for (const { label, end } of [
 test('a removed controller sends the last edit of its user, and later actions check the session', async () => {
   const tab = await openTab();
   tab.controller.destroy();
-  const lastEdit = outcomeOf(tab.controller.performAccountAction('password-change', PASSWORD_CHANGE));
-  assert.deepEqual(tab.paths(), [PASSWORD_CHANGE_PATH]);
+  const lastEdit = outcomeOf(tab.controller.performAccountAction('name-change', NAME_CHANGE));
+  assert.deepEqual(tab.paths(), [PROFILE_PATH]);
   await settle();
   const laterAction = outcomeOf(tab.controller.performAccountAction('disable', {}));
   await settle();
-  assert.deepEqual(tab.paths(), [PASSWORD_CHANGE_PATH, SESSION_PATH]);
+  assert.deepEqual(tab.paths(), [PROFILE_PATH, SESSION_PATH]);
   await tab.requests[1].respond(reply(200, SECOND_USER));
   assert.equal(await laterAction, 'mpr-ui.auth.recovery_lifecycle_changed');
   await tab.requests[0].respond(reply(200, FIRST_USER));
   assert.equal(await lastEdit, 'mpr-ui.auth.recovery_lifecycle_changed');
-  assert.deepEqual(tab.paths(), [PASSWORD_CHANGE_PATH, SESSION_PATH]);
+  assert.deepEqual(tab.paths(), [PROFILE_PATH, SESSION_PATH]);
   assert.deepEqual(tab.events, []);
 });
 
@@ -337,19 +423,26 @@ for (const { label, session, sends, error, profile } of [
     { place: 'during the check of a return', move: async (tab) => { tab.leave(); await tab.comeBack(); } },
     { place: 'on a page without focus', move: async (tab) => { tab.loseFocus(); } },
   ]) {
-    test(`an account action ${place} ${label}`, async () => {
-      const tab = await openTab();
-      await move(tab);
-      const outcome = outcomeOf(tab.controller.performAccountAction('password-change', PASSWORD_CHANGE));
-      await settle();
-      assert.deepEqual(tab.paths(), [SESSION_PATH]);
-      await tab.requests[0].respond(session());
-      assert.deepEqual(tab.paths(), sends ? [SESSION_PATH, PASSWORD_CHANGE_PATH] : [SESSION_PATH]);
-      if (sends) await tab.requests[1].respond(reply(200, FIRST_USER));
-      assert.equal(await outcome, error ?? 'updated');
-      assert.deepEqual(tab.controller.state.profile, profile);
-      tab.controller.destroy();
-    });
+    for (const { action, request, actionPath } of [
+      { action: 'name-change', request: NAME_CHANGE, actionPath: PROFILE_PATH },
+      { action: 'password-change', request: PASSWORD_CHANGE, actionPath: PASSWORD_CHANGE_PATH },
+    ]) {
+      test(`${action} ${place} ${label}`, async () => {
+        const tab = await openTab();
+        await move(tab);
+        const outcome = outcomeOf(tab.controller.performAccountAction(action, request));
+        await settle();
+        assert.deepEqual(tab.paths(), [SESSION_PATH]);
+        await tab.requests[0].respond(session());
+        // An action that holds the lock repeats a check that failed.
+        if (tab.requests.length > 1 && !sends) await tab.requests[1].respond(session());
+        assert.deepEqual(tab.paths().filter((requestPath) => requestPath !== SESSION_PATH), sends ? [actionPath] : []);
+        if (sends) await tab.requests[1].respond(reply(200, FIRST_USER));
+        assert.equal(await outcome, error ?? 'updated');
+        assert.deepEqual(tab.controller.state.profile, profile);
+        tab.controller.destroy();
+      });
+    }
   }
 }
 
@@ -373,7 +466,7 @@ test('a check that started before the user left does not confirm the account', a
   await tab.comeBack();
   tab.leave();
   await tab.comeBack();
-  assert.deepEqual(tab.paths(), [SESSION_PATH, SESSION_PATH]);
+  assert.deepEqual(tab.paths(), [SESSION_PATH]);
   await tab.requests[0].respond(reply(200, FIRST_USER));
   const outcome = outcomeOf(tab.controller.performAccountAction('password-change', PASSWORD_CHANGE));
   await settle();
@@ -461,6 +554,8 @@ for (const { label, signIn } of [
     tab.leave();
     await tab.comeBack();
     const pendingSignIn = signIn(tab.controller);
+    // The sign-in is sent without the lock, because the check has no answer.
+    await tab.expireTimeLimit();
     await tab.requests[1].respond(reply(200, SECOND_USER));
     await pendingSignIn;
     const pendingAction = tab.controller.performAccountAction('password-change', PASSWORD_CHANGE);
@@ -479,6 +574,7 @@ for (const { label, signIn } of [
 test('a late result of an earlier action does not confirm the account', async () => {
   const tab = await openTab();
   const firstAction = tab.controller.performAccountAction('password-change', PASSWORD_CHANGE);
+  await settle();
   tab.leave();
   await tab.comeBack();
   await tab.requests[0].respond(reply(200, FIRST_USER));
@@ -501,24 +597,20 @@ test('an account action that waits during a sign-out is not sent', async () => {
   const signedOut = tab.controller.signOut();
   await tab.requests[0].respond(reply(200, FIRST_USER));
   assert.equal(await outcome, 'mpr-ui.auth.recovery_lifecycle_changed');
-  assert.deepEqual(tab.paths(), [SESSION_PATH, '/auth/logout']);
+  assert.deepEqual(tab.paths(), [SESSION_PATH, LOGOUT_PATH]);
   await tab.requests[1].respond(reply(204));
   await signedOut;
   assert.equal(tab.controller.state.status, 'unauthenticated');
   tab.controller.destroy();
 });
 
-test('an account action fails when another tab holds the recovery lock', async () => {
+test('a name change that needs a check fails when the wait for the lock takes too long', async () => {
   const tab = await openTab();
-  const lockTimeouts = [];
-  globalThis.navigator.locks.request = async (_name, options) => {
-    options.signal.throwIfAborted();
-    lockTimeouts.push(options.signal);
-    throw new DOMException('The lock wait ended', 'TimeoutError');
-  };
+  tab.locks.holdInAnotherTab(RECOVERY_LOCK_NAME);
   tab.loseFocus();
-  await assert.rejects(tab.controller.performAccountAction('disable', {}), { code: 'mpr-ui.auth.session_recovery_failed' });
-  assert.equal(lockTimeouts.length, 1);
+  const outcome = outcomeOf(tab.controller.performAccountAction('name-change', NAME_CHANGE));
+  await tab.expireTimeLimit();
+  assert.equal(await outcome, 'mpr-ui.auth.session_recovery_failed');
   assert.deepEqual(tab.paths(), []);
   assert.deepEqual(tab.controller.state.profile, FIRST_USER);
   tab.controller.destroy();
@@ -533,10 +625,9 @@ for (const { label, sessionUser, sentActions } of [
     const outcome = outcomeOf(tab.controller.performAccountAction('password-change', PASSWORD_CHANGE));
     await settle();
     // The other tab completes its renewal after this page captured its own state.
-    globalThis.navigator.locks.request = async (_name, ...rest) => {
+    tab.locks.request(RECOVERY_LOCK_NAME, () => {
       tab.storage.set(RECOVERY_RECORD_KEY, JSON.stringify({ generation: 1, status: 'authenticated', responseStatus: 200 }));
-      return rest.at(-1)();
-    };
+    });
     tab.leave();
     await tab.requests[0].respond(reply(401));
     await settle();
@@ -569,20 +660,4 @@ test('a check of an obsolete controller lifecycle changes nothing', async () => 
   tab.leave();
   await tab.comeBack();
   assert.equal(tab.requests.length, requestCount);
-});
-
-test('a page with the TAuth browser client checks the account and keeps its bootstrap', async () => {
-  const tab = await openTab({ withTauthClient: true });
-  assert.equal(tab.bootstrapCalls.length, 1);
-  tab.leave();
-  await tab.comeBack();
-  await tab.requests[0].respond(reply(200, SECOND_USER));
-  assert.deepEqual(tab.controller.state.profile, SECOND_USER);
-
-  tab.controller.setUnauthenticatedForTesting();
-  tab.leave();
-  await tab.comeBack();
-  assert.deepEqual(tab.paths(), [SESSION_PATH]);
-  assert.equal(tab.bootstrapCalls.length, 1);
-  tab.controller.destroy();
 });

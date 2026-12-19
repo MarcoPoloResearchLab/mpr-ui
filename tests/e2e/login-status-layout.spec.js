@@ -173,7 +173,7 @@ test('multiple login controls share the same Google initialization', async ({ pa
   await page.evaluate(() => window.__resolveLoginButtonCredential());
   await expect(first.locator('[data-mpr-auth-action="google"]')).toHaveAttribute('aria-busy', 'false');
   await page.evaluate(() => {
-    window.requestNonce = () => Promise.resolve('rotated-login-nonce');
+    window.__loginButtonNonce = 'rotated-login-nonce';
     document.querySelector('#additional-login-3').setAttribute('button-theme', 'filled_blue');
   });
   await expect.poll(() => page.evaluate(() => window.__loginButtonGoogleInitializeCalls)).toEqual([

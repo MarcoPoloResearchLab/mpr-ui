@@ -29,26 +29,15 @@
         avatar_url: 'https://cdn.example.com/annie.png',
         user_email: 'annie@example.com',
       };
-      window.__authTransitionResolveExchange = null;
-      window.initAuthClient = function initAuthClient() {
-        return Promise.resolve();
-      };
-      window.getCurrentUser = function getCurrentUser() {
-        return Promise.resolve(null);
-      };
-      window.setAuthTenantId = function setAuthTenantId(tenantId) {
-        window.__authTransitionTenantId = tenantId;
-      };
-      window.exchangeGoogleCredential = function exchangeGoogleCredential() {
-        return new Promise(function waitForExchange(resolve) {
-          window.__authTransitionResolveExchange = resolve;
-        });
+      const exchange = Promise.withResolvers();
+      window.fetch = function fetch(url) {
+        if (new URL(url).pathname === '/auth/nonce') {
+          return Promise.resolve(Response.json({ nonce: 'fixture-google-nonce' }));
+        }
+        return exchange.promise;
       };
       window.releaseAuthTransitionProfile = function releaseAuthTransitionProfile() {
-        if (typeof window.__authTransitionResolveExchange === 'function') {
-          window.__authTransitionResolveExchange(window.__authTransitionProfile);
-          window.__authTransitionResolveExchange = null;
-        }
+        exchange.resolve(Response.json(window.__authTransitionProfile));
       };
     </script>
   </head>

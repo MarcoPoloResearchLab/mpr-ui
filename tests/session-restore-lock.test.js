@@ -4,6 +4,7 @@
 const { test, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { createLockManager, settle } = require('./support/web-locks');
 
 const BUNDLE_PATH = path.join(__dirname, '..', 'mpr-ui.js');
 const AUTH_ORIGIN = 'https://auth.example.test';
@@ -18,7 +19,8 @@ const RESTORE_HINT_KEY = `tauth.restore.v1:${encodeURIComponent(AUTH_ORIGIN)}:${
 const RECOVERY_LOCK_NAME = 'mpr-ui:auth:recovery:v2:' + [AUTH_ORIGIN, TENANT_ID, SESSION_PATH].map(encodeURIComponent).join(':');
 const READER = Object.freeze({ user_id: 'reader', user_email: 'reader@example.test', display: 'Reader' });
 const NEXT_READER = Object.freeze({ user_id: 'next-reader', user_email: 'next-reader@example.test', display: 'Next Reader' });
-const BROWSER_GLOBALS = ['MPRUI', 'window', 'document', 'navigator', 'localStorage', 'location', 'fetch', 'initAuthClient'];
+const TAUTH_CLIENT_FUNCTIONS = ['initAuthClient', 'getCurrentUser', 'requestNonce', 'exchangeGoogleCredential', 'logout', 'setAuthTenantId'];
+const BROWSER_GLOBALS = ['MPRUI', 'window', 'document', 'navigator', 'localStorage', 'location', 'fetch', ...TAUTH_CLIENT_FUNCTIONS];
 
 const originalGlobals = new Map(BROWSER_GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 
@@ -38,40 +40,6 @@ afterEach(() => {
 /** @param {number} status @param {object} [body] */
 function reply(status, body) {
   return new Response(body === undefined ? null : JSON.stringify(body), { status });
-}
-
-/** Starts a new task after every promise callback that is ready. */
-const startTask = () => new Promise((resolve) => setImmediate(resolve));
-
-/** Runs the promise callbacks and the lock grants that are ready. */
-async function settle() {
-  for (let taskCount = 0; taskCount < 4; taskCount += 1) await startTask();
-}
-
-/** Grants one lock at a time in request order and in a new task, as the browser does for all tabs of an origin. */
-function createLockManager() {
-  /** @type {Promise<unknown>} */
-  let lastHolder = Promise.resolve();
-  const names = [];
-  return {
-    names,
-    /** A signal ends the wait for the lock. It does not change a granted lock. @param {string} name @param {...any} rest */
-    request(name, ...rest) {
-      names.push(name);
-      const signal = rest.length > 1 ? rest[0].signal : new AbortController().signal;
-      return new Promise((resolve, reject) => {
-        const endWait = () => reject(signal.reason);
-        signal.addEventListener('abort', endWait);
-        lastHolder = lastHolder.then(startTask).then(() => {
-          if (signal.aborted) return undefined;
-          signal.removeEventListener('abort', endWait);
-          const operation = Promise.resolve().then(rest.at(-1));
-          resolve(operation);
-          return operation.catch(() => {});
-        });
-      });
-    },
-  };
 }
 
 /** @param {{ hasRestoreHint?: boolean, hasWebLocks?: boolean }} [options] */
@@ -113,21 +81,11 @@ function openBrowser({ hasRestoreHint = true, hasWebLocks = true } = {}) {
     /** Ends the newest wait or request that has a time limit. */
     expireTimeLimit: () => timeLimits.at(-1).expire(),
     /** Tells whether another tab can get the recovery lock now. */
-    isLockFree: async () => {
-      let isFree = false;
-      locks.request(RECOVERY_LOCK_NAME, () => { isFree = true; });
-      await settle();
-      return isFree;
-    },
+    isLockFree: () => locks.isFree(RECOVERY_LOCK_NAME),
     /** Another tab holds the recovery lock until the test calls the returned function. */
-    holdLockInAnotherTab: () => {
-      /** @type {(value?: unknown) => void} */
-      let finish = () => {};
-      locks.request(RECOVERY_LOCK_NAME, () => new Promise((resolve) => { finish = resolve; }));
-      return () => { finish(); return settle(); };
-    },
+    holdLockInAnotherTab: () => locks.holdInAnotherTab(RECOVERY_LOCK_NAME),
     /** Mounts an auth owner, as a page load does. */
-    loadPage: async (sessionPath = SESSION_PATH) => {
+    loadPage: async () => {
       const errors = [];
       const host = Object.assign(new EventTarget(), { setAttribute() {}, removeAttribute() {} });
       host.addEventListener('mpr-ui:auth:error', (event) => errors.push(event['detail']));
@@ -135,7 +93,7 @@ function openBrowser({ hasRestoreHint = true, hasWebLocks = true } = {}) {
         tauthUrl: AUTH_ORIGIN,
         tenantId: TENANT_ID,
         logoutPath: LOGOUT_PATH,
-        sessionPath,
+        sessionPath: SESSION_PATH,
         providers: {
           google: { enabled: true, clientId: 'restore-client', loginPath: GOOGLE_LOGIN_PATH, noncePath: '/auth/nonce' },
           apple: { enabled: true, startPath: '/auth/apple/start', returnTo: 'current-origin', label: 'Sign in with Apple' },
@@ -507,11 +465,9 @@ test('a password action that keeps the session does not wait for the lock', asyn
   controller.destroy();
 });
 
-test('a successful sign-in ends the page-load check on a page with the TAuth browser client', async (context) => {
+test('a successful sign-in ends the page-load check', async (context) => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const browser = openBrowser();
-  let bootstrapCount = 0;
-  setBrowserGlobal('initAuthClient', async () => { bootstrapCount += 1; });
   const { controller } = await browser.loadPage();
   const signedIn = SIGN_INS[0].signIn(controller);
   await browser.requests[0].respond(reply(200, READER));
@@ -520,9 +476,36 @@ test('a successful sign-in ends the page-load check on a page with the TAuth bro
   context.mock.timers.tick(RETRY_DELAY_MS);
   await settle();
   assert.deepEqual(controller.state.profile, NEXT_READER);
-  assert.equal(bootstrapCount, 1);
   assert.equal(browser.requests.length, 2);
   controller.destroy();
+});
+
+test('a page that loads the TAuth browser client sends every session request through the lock', async () => {
+  const clientCalls = [];
+  for (const name of TAUTH_CLIENT_FUNCTIONS) {
+    setBrowserGlobal(name, async () => { clientCalls.push(name); return NEXT_READER; });
+  }
+  const browser = openBrowser();
+  const { controller } = await browser.loadPage();
+  await browser.requests[0].respond(reply(200, READER));
+  assert.deepEqual(controller.state.profile, READER);
+  const signedOut = controller.signOut();
+  await settle();
+  assert.equal(await browser.isLockFree(), false);
+  await browser.requests[1].respond(reply(204));
+  await signedOut;
+  const preparedNonce = controller.prepareGoogleNonce().catch(() => {});
+  await settle();
+  const signedIn = controller.handleCredential({ credential: 'reader-credential' }, 'reader-nonce');
+  await settle();
+  assert.equal(await browser.isLockFree(), false);
+  await browser.requests[3].respond(reply(200, READER));
+  await signedIn;
+  assert.deepEqual(browser.paths(), [SESSION_PATH, LOGOUT_PATH, '/auth/nonce', GOOGLE_LOGIN_PATH]);
+  assert.deepEqual(clientCalls, []);
+  assert.deepEqual(controller.state.profile, READER);
+  controller.destroy();
+  await preparedNonce;
 });
 
 test('a canceled redirect sign-in keeps the retries of the page-load check', async (context) => {
@@ -540,10 +523,9 @@ test('a canceled redirect sign-in keeps the retries of the page-load check', asy
   controller.destroy();
 });
 
-test('a sign-out during a sign-in ends the sign-in on a page with the TAuth browser client', async () => {
+test('a sign-out during a sign-in ends the sign-in', async () => {
   const browser = openBrowser({ hasRestoreHint: false });
-  setBrowserGlobal('initAuthClient', async () => {});
-  const { controller } = await browser.loadPage('/auth/custom-session');
+  const { controller } = await browser.loadPage();
   const signedIn = controller.performPasswordAction('login', { email: 'reader@example.test', password: 'reader-password' }).catch(() => {});
   const signedOut = controller.signOut();
   await settle();

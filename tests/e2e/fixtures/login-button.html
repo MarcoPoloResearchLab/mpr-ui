@@ -56,6 +56,7 @@
         globalObject.__loginButtonRequestPaths = [];
         globalObject.__loginButtonGoogleInitializeCalls = [];
         globalObject.__loginButtonRenderCalls = [];
+        globalObject.__loginButtonNonce = 'fixture-login-nonce';
         globalObject.__loginButtonNonceFailure = false;
         globalObject.__loginButtonNonceBusyResponses = 0;
         globalObject.__loginButtonHoldNonce = false;
@@ -103,6 +104,12 @@
           },
         };
 
+        // The controller sends the credential after it gets the Web Lock.
+        const exchange = Promise.withResolvers();
+        globalObject.__resolveLoginButtonCredential = function () {
+          exchange.resolve(Response.json({ error: 'rejected' }, { status: 401 }));
+        };
+
         function createNonceResponse() {
           if (globalObject.__loginButtonNonceBusyResponses > 0) {
             globalObject.__loginButtonNonceBusyResponses -= 1;
@@ -123,7 +130,7 @@
           return {
             ok: true,
             json: function readNoncePayload() {
-              return Promise.resolve({ nonce: 'fixture-login-nonce' });
+              return Promise.resolve({ nonce: globalObject.__loginButtonNonce });
             },
           };
         }
@@ -132,11 +139,7 @@
           var requestUrl = new URL(String(input), globalObject.location.href);
           globalObject.__loginButtonRequestPaths.push(requestUrl.pathname);
           if (requestUrl.pathname === '/auth/google') {
-            return new Promise(function (resolve) {
-              globalObject.__resolveLoginButtonCredential = function () {
-                resolve({ ok: false, status: 401, json: function () { return Promise.resolve({ error: 'rejected' }); } });
-              };
-            });
+            return exchange.promise;
           }
           if (requestUrl.pathname !== '/auth/nonce') {
             return Promise.reject(new Error('unexpected auth request: ' + requestUrl.pathname));

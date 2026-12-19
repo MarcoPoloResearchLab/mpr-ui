@@ -13,6 +13,7 @@ const BUNDLE_PATH = '/mpr-ui.js';
 const SESSION_PATH = '/auth/session';
 const LOGOUT_PATH = '/auth/logout';
 const PROTECTED_PATH = '/api/protected';
+const DISABLE_PATH = '/auth/account/disable';
 const ACCESS_COOKIE = 'app_session';
 const REFRESH_COOKIE = 'app_refresh';
 const TENANT_ID = 'renewal-tenant';
@@ -25,6 +26,7 @@ const READER = { user_id: 'reader', user_email: 'reader@example.test', display: 
  *   refreshToken: string,
  *   renewalCount: number,
  *   isSignInRevoked: boolean,
+ *   disableStatuses: number[],
  *   sessionHold: Promise<void>,
  * }} TAuthService
  */
@@ -40,6 +42,14 @@ function renderPage(origin) {
       google: { enabled: false },
       apple: { enabled: true, startPath: '/auth/apple/start', returnTo: 'current-origin', label: 'Sign in with Apple' },
       password: { enabled: false },
+    },
+    account: {
+      passwordChangePath: '/auth/account/password/change',
+      passwordLinkStartPath: '/auth/account/password/link/start',
+      passwordLinkVerifyPath: '/auth/account/password/link/verify',
+      googleLinkPath: '/auth/account/google/link',
+      unlinkPath: '/auth/account/unlink',
+      disablePath: DISABLE_PATH,
     },
   });
   return `<!doctype html>
@@ -101,6 +111,7 @@ const test = base.extend({
       refreshToken: 'refresh-0',
       renewalCount: 0,
       isSignInRevoked: false,
+      disableStatuses: [],
       sessionHold: Promise.resolve(),
     };
     const server = createServer(async (request, response) => {
@@ -127,8 +138,14 @@ const test = base.extend({
         }).end();
         return;
       }
-      const isAuthorized = request.url === PROTECTED_PATH && cookies.get(ACCESS_COOKIE) === service.accessToken;
-      response.writeHead(isAuthorized ? 200 : 401).end();
+      const isAuthorized = cookies.get(ACCESS_COOKIE) === service.accessToken;
+      if (request.url === DISABLE_PATH) {
+        const status = isAuthorized ? 204 : 401;
+        service.disableStatuses.push(status);
+        response.writeHead(status).end();
+        return;
+      }
+      response.writeHead(request.url === PROTECTED_PATH && isAuthorized ? 200 : 401).end();
     });
     await new Promise((resolve) => server.listen(0, SERVICE_HOST, () => resolve(undefined)));
     const address = /** @type {import('node:net').AddressInfo} */ (server.address());
@@ -246,4 +263,31 @@ test('a sign-out during a page-load renewal in another tab ends the session', as
   expect(await page.context().cookies(service.origin + SESSION_PATH)).toEqual([]);
   await observerTab.goto(service.origin);
   await expect(observerTab.locator('mpr-login-button')).toHaveAttribute('data-mpr-auth-status', 'unauthenticated');
+});
+
+test('an account disable during a page-load renewal in another tab is sent once with the renewed session', async ({ page, service }) => {
+  const secondTab = await openSignedInTabs(page, service);
+  await secondTab.evaluate(() => {
+    const panel = document.createElement('mpr-account-panel');
+    const signInButton = /** @type {Element} */ (document.querySelector('mpr-login-button'));
+    panel.setAttribute('auth-config', /** @type {string} */ (signInButton.getAttribute('auth-config')));
+    panel.setAttribute('auth-target', 'mpr-login-button');
+    panel.setAttribute('action', 'disable');
+    document.body.append(panel);
+  });
+  const observerTab = await page.context().newPage();
+  await observerTab.goto(service.origin + BUNDLE_PATH);
+  const releaseSession = expireSession(service);
+
+  const renewalStarted = page.waitForRequest(service.origin + SESSION_PATH);
+  const reloaded = reload(page);
+  await renewalStarted;
+  await secondTab.getByRole('button', { name: 'Disable account' }).click();
+  await expect.poll(() => countWaitingRequests(observerTab)).toBe(1);
+  releaseSession();
+  await reloaded;
+
+  await expect(secondTab.locator('mpr-login-button')).toHaveAttribute('data-mpr-auth-status', 'unauthenticated');
+  expect(service.disableStatuses).toEqual([204]);
+  expect(service.renewalCount).toBe(1);
 });
