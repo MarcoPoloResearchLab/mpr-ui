@@ -40,11 +40,7 @@ mprlab_resources:
             enabled: true
         defaults:
             timeouts:
-                completion: 30m
-                readiness: 5m
                 request: 30s
-                shutdown: 30s
-                startup: 2m
         operations:
             - name: app-deploy
               polling:

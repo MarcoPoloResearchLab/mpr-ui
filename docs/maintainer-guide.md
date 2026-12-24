@@ -90,7 +90,7 @@ Live provider acceptance remains separate from source CI and Pages activation.
 The installed runtime uses lifecycle contract `4` and publication envelope schema `4`.
 The versionless manifest uses explicit identity lists for artifacts and targets.
 Each target contains its delivery input: `snapshot` for the Pages site and `assets` for the CDN distribution.
-It declares the lifecycle timeouts and polling policies.
+It declares the request timeout and polling policies.
 Its CI command sets `CI=1` and runs `make ci`.
 
 The runtime must preserve `MarcoPoloResearchLab/mpr-ui` letter case in CDN requests.
