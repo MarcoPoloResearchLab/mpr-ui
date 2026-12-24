@@ -105,7 +105,7 @@ test('production manifest declares the public demo and native delivery bindings'
   ].sort());
   assert.equal(new Set(manifest.environment.private_inputs.map(({ id }) => id)).size, 7);
   assert.deepEqual(manifest.targets.access.hosts, [{ host: 'tutosh', elevation_password: { input: 'deploy-sudo-password-tutosh' } }]);
-  assert.deepEqual(manifest.lifecycle.defaults, { timeouts: { startup: '2m', completion: '30m', readiness: '5m', request: '30s', shutdown: '30s' } });
+  assert.deepEqual(manifest.lifecycle.defaults, { timeouts: { request: '30s' } });
   assert.deepEqual(manifest.lifecycle.operations.map(({ name, ...policy }) => ({ name, ...policy })).sort((left, right) => left.name.localeCompare(right.name)), [
     'app_lifecycle.repository_read', 'app-release', 'app-publish', 'app-deploy',
   ].map(name => ({ name, polling: { initial: '2s', maximum: '15s', increment: '2s', multiplier: 2, attempt_limit: 60 } })).sort((left, right) => left.name.localeCompare(right.name)));
