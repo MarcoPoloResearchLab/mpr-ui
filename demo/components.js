@@ -4,7 +4,7 @@ import { bindInspector, sourceRoot } from './demo.js';
 import { GALLERY_TEXT as TEXT } from './constants.js';
 import { loadLibrary } from '../js/core/backendClient.js';
 import { readLibrary, readLocation } from './video-library.js';
-import { bindDrawer } from './video-details.js';
+import { bindDrawer, videoDetails } from './video-details.js';
 const THEME_CONFIG_ATTRIBUTE = 'theme-config';
 const THEME_PREVIEW_SELECTOR = '#gallery-theme-preview';
 const THEME_STORAGE_PREFIX = 'mpr-ui:gallery-theme:';
@@ -59,9 +59,10 @@ function createThemeConfig(kindControl) {
 }
 
 const byId = id => document.getElementById(id);
-const catalog = new Map(Array.from(document.querySelectorAll('template[data-component]'),
-  template => [template.dataset.component, template]));
-const picker = byId('component-picker');
+const templates = /** @type {NodeListOf<HTMLTemplateElement>} */ (document.querySelectorAll('template[data-component]'));
+const catalog = new Map(Array.from(templates, template => [template.dataset.component, template]));
+const getTemplate = id => /** @type {HTMLTemplateElement} */ (byId(id));
+const picker = /** @type {HTMLSelectElement} */ (byId('component-picker'));
 const stage = byId('gallery-stage');
 const controls = byId('gallery-controls');
 const overlay = byId('gallery-overlay');
@@ -92,8 +93,8 @@ function updateMarkup(element) {
 }
 
 function bindTheme(frame, select) {
-  const template = byId('theme-document');
-  const source = template.content.querySelector('mpr-theme-toggle').cloneNode(true);
+  const template = getTemplate('theme-document');
+  const source = /** @type {HTMLElement} */ (template.content.querySelector('mpr-theme-toggle').cloneNode(true));
   function configureTheme() {
     const config = JSON.stringify(createThemeConfig(select));
     source.setAttribute(THEME_CONFIG_ATTRIBUTE, config);
@@ -109,7 +110,7 @@ function bindTheme(frame, select) {
   frame.srcdoc = '<!doctype html>' + template.innerHTML;
 }
 
-function bindVideoExample(drawer) {
+function bindVideoExample(drawer, declaration) {
   const trigger = document.createElement('button');
   trigger.type = 'button';
   trigger.className = 'demo-button demo-button--primary';
@@ -118,7 +119,23 @@ function bindVideoExample(drawer) {
   stage.append(trigger);
   const inspect = bindDrawer(drawer);
   loadLibrary().then(data => {
+    if (!drawer.isConnected) return;
     const { video } = readLocation(readLibrary(data), new URLSearchParams());
+    const sample = document.createElement('mpr-entity-card');
+    sample.setAttribute('layout', 'tile');
+    const title = document.createElement('strong');
+    title.slot = 'title';
+    title.textContent = video.title;
+    const meta = document.createElement('span');
+    meta.slot = 'meta';
+    meta.textContent = [video.duration, video.metric].join(' · ');
+    trigger.slot = 'actions';
+    sample.append(title, meta, trigger);
+    stage.replaceChildren(sample);
+    declaration.setAttribute('heading', video.title);
+    declaration.setAttribute('subheading', TEXT.details);
+    declaration.querySelector('[slot="body"]').replaceChildren(videoDetails(video));
+    updateMarkup(declaration);
     trigger.disabled = false;
     trigger.addEventListener('click', () => inspect(trigger, video));
   }).catch(error => {
@@ -131,7 +148,7 @@ function mountExample(template) {
   const { component, controls: controlId, example } = template.dataset;
   const declaration = template.content.firstElementChild.cloneNode(true);
   const live = template.hasAttribute('data-live');
-  const link = byId('gallery-example');
+  const link = /** @type {HTMLAnchorElement} */ (byId('gallery-example'));
   const auth = component.startsWith('mpr-auth') || live;
   link.hidden = !example || live;
   if (example) {
@@ -141,7 +158,7 @@ function mountExample(template) {
   stage.replaceChildren();
   overlay.replaceChildren();
   controls.replaceChildren();
-  if (controlId) controls.append(byId(controlId).content.cloneNode(true));
+  if (controlId) controls.append(getTemplate(controlId).content.cloneNode(true));
   const select = controls.querySelector('select');
   const message = document.createElement('p');
   const staticContent = ['mpr-card', 'mpr-band', 'mpr-legal-document', 'mpr-sites', 'mpr-header'].includes(component);
@@ -150,7 +167,7 @@ function mountExample(template) {
   showPanel(inspector.children[live || staticContent ? 1 : 0]);
   updateMarkup(declaration);
   if (live) {
-    const entry = link.cloneNode(true);
+    const entry = /** @type {HTMLAnchorElement} */ (link.cloneNode(true));
     entry.hidden = false;
     entry.removeAttribute('id');
     entry.className = 'demo-button demo-button--primary';
@@ -167,7 +184,7 @@ function mountExample(template) {
     bindTheme(element, select);
     return;
   }
-  if (drawer) bindVideoExample(element);
+  if (drawer) bindVideoExample(element, declaration);
   if (select) {
     select.addEventListener('change', () => {
       const attribute = drawer ? 'placement' : 'menu';
@@ -180,13 +197,18 @@ function mountExample(template) {
     });
   }
   if (component === 'mpr-workspace-layout') {
-    element.querySelector('button').addEventListener('click', () => element.toggleSidebar());
+    element.querySelector('button').addEventListener('click', () => {
+      element.toggleSidebar();
+      declaration.toggleAttribute('collapsed', element.collapsed);
+      updateMarkup(declaration);
+    });
   }
   if (component === 'mpr-sidebar-nav') {
     element.addEventListener('mpr-sidebar-nav:change', ({ detail }) => {
-      for (const button of element.querySelectorAll('button')) {
+      for (const button of [...element.querySelectorAll('button'), ...declaration.querySelectorAll('button')]) {
         button.setAttribute('aria-current', button.dataset.mprSidebarKey === detail.key ? 'page' : 'false');
       }
+      updateMarkup(declaration);
     });
   }
   if (component === 'mpr-entity-workspace') {
@@ -196,6 +218,9 @@ function mountExample(template) {
       item.textContent = TEXT.extra;
       list.append(item);
       element.removeAttribute('can-load-more');
+      declaration.removeAttribute('can-load-more');
+      declaration.querySelector('[slot="list"]').append(item.cloneNode(true));
+      updateMarkup(declaration);
     });
   }
   if (component === 'mpr-entity-card' || component === 'mpr-entity-tile') {
@@ -217,12 +242,13 @@ function mountExample(template) {
 }
 
 function renderGallery() {
-  overlay.querySelector('mpr-detail-drawer[open]')?.hide();
+  const activeDrawer = /** @type {HTMLElement & {hide(): void}} */ (overlay.firstElementChild);
+  activeDrawer?.hide();
   const component = location.hash.slice(1) || 'mpr-dropdown';
   const template = catalog.get(component);
   const missing = !template;
   byId('gallery-error').hidden = !missing;
-  byId('gallery-layout').querySelector('[slot="content"]').hidden = missing;
+  byId('gallery-layout').querySelector('[slot="content"]').toggleAttribute('hidden', missing);
   picker.value = component;
   for (const link of byId('component-list').querySelectorAll('a')) {
     if (link.hash !== '#' + component) {
@@ -243,7 +269,7 @@ function renderGallery() {
   byId('gallery-name').textContent = component;
   byId('gallery-guide').textContent = template.dataset.guide;
   sourceRoot.then(root => {
-    if (root) byId('gallery-reference').href = root + 'docs/custom-elements.md#' + component;
+    if (root) byId('gallery-reference').setAttribute('href', root + 'docs/custom-elements.md#' + component);
   });
   mountExample(template);
 }
