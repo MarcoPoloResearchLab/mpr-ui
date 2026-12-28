@@ -104,3 +104,35 @@ test('workspace ignores concurrent load-more clicks', async ({ page }) => {
   await expect(page.locator('[data-demo-video-id="field-notes-04"]')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+
+test('filtering preserves selection and clearing it keeps the search usable', async ({ page }) => {
+  await page.goto(WORKSPACE_URL);
+  await page.locator('[data-demo-video-select="launch-briefing"]').check();
+  const search = page.getByRole('searchbox');
+  await search.fill('Caption walkthrough');
+  await expect(page.locator('#selection-count')).toHaveText('1 selected · 1 hidden by filter');
+  await search.fill('no matches for this title');
+  await expect(page.locator('[slot="empty"]')).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.getByRole('button', { name: 'Inspect first selected' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Andrea');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  await expect(search).toBeFocused();
+  await search.clear();
+  await expect(page.locator('[data-demo-video-select="launch-briefing"]')).not.toBeChecked();
+});
+
+test('overview on a phone shows details in the drawer and keeps the chosen video', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(BASE_URL);
+  await page.getByLabel('Playlist', { exact: true }).selectOption('live-cuts');
+  const title = page.locator('[data-demo-video-action]').last();
+  const videoId = await title.getAttribute('data-video-id');
+  await title.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss video details' }).click();
+  await expect(title).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Full workspace' }))
+    .toHaveAttribute('href', WORKSPACE_URL + '?playlist=live-cuts&video=' + videoId);
+});
