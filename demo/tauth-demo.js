@@ -61,7 +61,7 @@ function mountTemplate(host, templateId) {
   host.replaceChildren(template.content.cloneNode(true));
   sourceRoot.then(root => {
     if (!root) return;
-    for (const link of host.querySelectorAll('a[data-source]')) link.href = root + link.dataset.source;
+    for (const link of host.querySelectorAll('a[data-source]')) link.setAttribute('href', root + link.getAttribute('data-source'));
   });
 }
 
@@ -100,7 +100,7 @@ function configureNavigation(scope, dimension, selected, hrefFor) {
 /**
  * @param {HTMLElement} host
  * @param {AuthDemoRoute} route
- * @param {typeof AUTH_LIVE_FLOWS[AUTH_VIEW.SIGN_IN]} flow
+ * @param {typeof AUTH_LIVE_FLOWS[keyof typeof AUTH_LIVE_FLOWS]} flow
  */
 function mountFlow(host, route, flow) {
   mountTemplate(host, flow.template);
@@ -128,7 +128,7 @@ function mountFlow(host, route, flow) {
 /**
  * @param {HTMLElement} host
  * @param {AuthDemoRoute} route
- * @param {typeof AUTH_LIVE_FLOWS[AUTH_VIEW.SIGN_IN]} flow
+ * @param {typeof AUTH_LIVE_FLOWS[keyof typeof AUTH_LIVE_FLOWS]} flow
  */
 function mountLiveDemo(host, route, flow) {
   mountTemplate(host, 'auth-live-template');
@@ -164,7 +164,7 @@ function mountLiveDemo(host, route, flow) {
     setEmailView(route.challenge !== null || location.hash === '#email-flows');
     toggle.addEventListener('click', () => setEmailView(flowSlot.hidden));
     owner.addEventListener(AUTH_DEMO_EVENT.STATUS_CHANGED, () => setEmailView(!flowSlot.hidden));
-    flowSlot.querySelector(flow.form).addEventListener(AUTH_DEMO_EVENT.PASSWORD_STATUS, event => {
+    flowSlot.querySelector(flow.form).addEventListener(AUTH_DEMO_EVENT.PASSWORD_STATUS, /** @param {CustomEvent} event */ event => {
       if (event.detail.status === 'success' && owner.getAttribute('data-mpr-auth-status') === 'authenticated') {
         setEmailView(false);
       }
