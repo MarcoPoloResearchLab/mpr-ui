@@ -23,6 +23,7 @@ const AUTH_ASSETS = new Set([
   '/demo/demo.css',
   '/demo/demo.js',
   '/demo/constants.js',
+  '/js/core/backendClient.js',
   '/demo/auth-constants.js',
   '/demo/auth-provider-chooser.js',
   '/demo/status-panel.js',
@@ -68,6 +69,9 @@ async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnli
   await page.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.href === DEMO_ORIGIN + '/.mprlab-release.json') {
+      return route.fulfill({ json: { schema_version: 2, version: 'v4.3.22' } });
+    }
     if (url.href === PARSER_URL) {
       return route.fulfill({
         path: join(REPOSITORY_ROOT, 'node_modules/js-yaml/dist/browser/js-yaml.umd.min.js'),
@@ -321,7 +325,8 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   });
   expect(appleReturnUrl).toBe(AUTH_URL + '?view=sign-in&surface=standalone');
 
-  await page.locator('mpr-password-auth').getByRole('button', { name: 'Forgot password?' }).click();
+  await page.getByRole('button', { name: 'Email flows' }).click();
+  await page.locator('[data-auth-flow-slot] mpr-password-auth').getByRole('button', { name: 'Forgot password?' }).click();
   await expect(flowPicker).toHaveValue('reset-start');
   await flowPicker.selectOption('signup');
   await expect(page.locator('mpr-password-auth[mode="signup"]').getByRole('button', { name: 'Create account' })).toBeVisible();
@@ -427,3 +432,16 @@ test('a delayed unlink response preserves a later link for the same Google accou
   await flowPicker.selectOption('unlink');
   await expect(unlink.getByRole('option', { name: 'Google' })).toHaveAttribute('value', '0');
 });
+
+for (const surface of ['standalone', 'header']) {
+  test('the ' + surface + ' example is the only session owner and shows one email form', async ({ page }) => {
+    await stubAuthDemo(page);
+    await visitAuthDemo(page, AUTH_URL + '?view=sign-in&surface=' + surface);
+    await expect(page.locator('[data-demo-header] mpr-header')).toHaveCount(1);
+    await expect(page.locator('mpr-header[auth-config],mpr-login-button[auth-config]')).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'View source' })).toHaveAttribute('href', /blob\/v4\.3\.22\/demo\/tauth-demo.html$/);
+    await expect(page.locator('mpr-password-auth:visible')).toHaveCount(0);
+    await page.locator('#demo-auth-owner').getByRole('button', { name: 'Continue with email' }).click();
+    await expect(page.locator('mpr-password-auth:visible')).toHaveCount(1);
+  });
+}
