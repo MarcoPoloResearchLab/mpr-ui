@@ -18,13 +18,13 @@
     <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
       <header class="demo-intro">
         <h1>Authentication</h1>
-        <p>Explore provider choices, sign-in surfaces, and account controls.</p>
+        <p>Compare provider layouts here. Live sign-in and account actions use TAuth.</p>
       </header>
 
       <nav class="demo-controls auth-demo-tabs" aria-label="Authentication examples">
-        <a class="demo-button" href="./tauth-demo.html" data-auth-view="providers">Providers</a>
-        <a class="demo-button" href="./tauth-demo.html?view=sign-in" data-auth-view="sign-in">Sign-in</a>
-        <a class="demo-button" href="./tauth-demo.html?view=account" data-auth-view="account">Account</a>
+        <a class="demo-button" href="./tauth-demo.html" data-auth-view="providers">Provider preview</a>
+        <a class="demo-button" href="./tauth-demo.html?view=sign-in" data-auth-view="sign-in">Live sign-in</a>
+        <a class="demo-button" href="./tauth-demo.html?view=account" data-auth-view="account">Live account</a>
       </nav>
 
       <p data-auth-startup-error class="auth-demo-message" role="alert" hidden></p>
@@ -32,7 +32,7 @@
         <section class="demo-panel" data-auth-preview aria-labelledby="auth-provider-title" hidden>
           <header class="demo-panel-heading">
             <h2 id="auth-provider-title">Provider chooser</h2>
-            <span class="demo-muted">UI preview</span>
+            <a data-source="docs/custom-elements.md#mpr-auth-provider-chooser">Reference</a>
           </header>
 
           <div class="auth-demo-columns">
@@ -46,16 +46,21 @@
                   <option value="google-email">Google and email</option>
                 </select>
               </label>
+              <p class="demo-muted">Choose a provider to inspect its event. No session is created.</p>
               <mpr-auth-provider-chooser id="provider-demo-all" providers='["apple","google","email"]'></mpr-auth-provider-chooser>
-              <p class="demo-muted">Try a provider button to see the intent it emits. Use sample values in the email form.</p>
+              <button type="button" data-back-providers class="demo-button" hidden>Back to providers</button>
+              <p class="demo-muted">Use sample values in the email preview.</p>
             </div>
 
-            <aside class="demo-panel-body auth-demo-side" aria-labelledby="auth-events-title">
-              <h3 id="auth-events-title">Provider events</h3>
+            <aside class="demo-panel-body auth-demo-side" aria-label="Provider inspector">
+              <div class="demo-controls" data-inspector>
+                <button class="demo-button" type="button" aria-controls="provider-demo-event-log" aria-pressed="true">Events</button>
+                <button class="demo-button" type="button" aria-controls="provider-demo-markup" aria-pressed="false">Markup</button>
+              </div>
               <ol id="provider-demo-event-log" class="auth-demo-events" aria-live="polite">
                 <li data-provider-event-empty>Choose a provider.</li>
               </ol>
-              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/custom-elements.md#mpr-auth-provider-chooser">Component reference</a>
+              <pre id="provider-demo-markup" hidden></pre>
             </aside>
           </div>
         </section>
@@ -69,7 +74,7 @@
           </header>
           <div class="demo-panel-body auth-demo-stack">
             <p>Sign-in and account actions require a running TAuth service.</p>
-            <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/demo-index-auth.md#http-tauth-stack">Local TAuth setup</a>
+            <a data-source="docs/demo-index-auth.md#http-tauth-stack">Local TAuth setup</a>
           </div>
         </section>
       </template>
@@ -87,18 +92,19 @@
                 <a class="demo-button" data-auth-surface="header">Header</a>
                 <a class="demo-button" data-auth-surface="standalone">Standalone</a>
               </nav>
-              <div class="auth-demo-owner" data-auth-owner-slot></div>
-              <section class="auth-demo-stack" data-auth-flow-slot></section>
+              <div class="auth-demo-owner" id="user-menu" data-auth-owner-slot></div>
+              <button class="demo-button" type="button" data-email-toggle aria-expanded="false" aria-controls="email-flows" hidden>Email flows</button>
+              <section class="auth-demo-stack" id="email-flows" data-auth-flow-slot></section>
             </div>
 
             <aside class="demo-panel-body auth-demo-side" aria-labelledby="auth-session-title">
               <h3 id="auth-session-title">Session</h3>
               <p data-demo-auth-status role="status">Connecting to TAuth…</p>
-              <details class="auth-demo-diagnostics">
+              <details id="diagnostics" class="auth-demo-diagnostics">
                 <summary>Diagnostics</summary>
                 <mpr-auth-diagnostics auth-target="#demo-auth-owner"></mpr-auth-diagnostics>
               </details>
-              <a href="https://github.com/MarcoPoloResearchLab/mpr-ui/blob/master/docs/integration-guide.md#password-and-account-actions">Authentication integration guide</a>
+              <a data-source="docs/integration-guide.md#password-and-account-actions">Authentication integration guide</a>
             </aside>
           </div>
         </section>
