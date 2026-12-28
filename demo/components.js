@@ -71,7 +71,7 @@ const showPanel = bindInspector(inspector);
 const MAX_ENTRIES = 8;
 const EVENTS = Object.freeze([
   'mpr-dropdown:toggle', 'mpr-dropdown:link-click', 'mpr-dropdown:section-toggle',
-  'mpr-settings:toggle', 'mpr-auth-provider:select', 'mpr-auth-provider:email-mode',
+  'mpr-settings:toggle', 'mpr-auth-provider:select', 'mpr-auth-provider:email-mode', 'mpr-auth-provider:email-submit',
   'mpr-workspace-layout:sidebar-toggle', 'mpr-sidebar-nav:change',
   'mpr-entity-rail:scroll-start', 'mpr-entity-rail:scroll-end', 'mpr-entity-workspace:load-more',
   'mpr-detail-drawer:open', 'mpr-detail-drawer:close',
@@ -203,7 +203,12 @@ function mountExample(template) {
     input.addEventListener('click', event => {
       const selected = element.toggleAttribute('selected');
       declaration.toggleAttribute('selected', selected);
-      if (input.matches('button')) input.setAttribute('aria-pressed', String(selected));
+      if (input.matches('button')) {
+        input.setAttribute('aria-pressed', String(selected));
+        declaration.querySelector('button').setAttribute('aria-pressed', String(selected));
+      } else {
+        declaration.querySelector('input').toggleAttribute('checked', selected);
+      }
       input.focus();
       record(event);
       updateMarkup(declaration);
@@ -212,6 +217,7 @@ function mountExample(template) {
 }
 
 function renderGallery() {
+  overlay.querySelector('mpr-detail-drawer[open]')?.hide();
   const component = location.hash.slice(1) || 'mpr-dropdown';
   const template = catalog.get(component);
   const missing = !template;
@@ -219,10 +225,21 @@ function renderGallery() {
   byId('gallery-layout').querySelector('[slot="content"]').hidden = missing;
   picker.value = component;
   for (const link of byId('component-list').querySelectorAll('a')) {
-    if (link.hash === '#' + component) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+    if (link.hash !== '#' + component) {
+      link.removeAttribute('aria-current');
+      continue;
+    }
+    link.setAttribute('aria-current', 'page');
+    const index = byId('component-list');
+    if (link.offsetTop < index.scrollTop || link.offsetTop + link.offsetHeight > index.scrollTop + index.clientHeight) {
+      index.scrollTop = link.offsetTop - index.clientHeight / 2;
+    }
   }
-  if (missing) return;
+  if (missing) {
+    overlay.replaceChildren();
+    stage.replaceChildren();
+    return;
+  }
   byId('gallery-name').textContent = component;
   byId('gallery-guide').textContent = template.dataset.guide;
   sourceRoot.then(root => {
