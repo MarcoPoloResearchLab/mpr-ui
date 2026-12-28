@@ -4,8 +4,8 @@ The repository demos divide the public library into focused, runnable surfaces.
 
 | Page | Capabilities | Runtime |
 | --- | --- | --- |
-| [Overview](../index.html) | Shared navigation and featured video library preview | Static preview |
-| [Components](../demo/components.html) | Header, footer, sectioned dropdowns, theme controls, settings, sites, bands, cards, and legal documents | Static preview |
+| [Overview](../index.html) | Interactive video library with a direct link to the selected video | Static preview |
+| [Components](../demo/components.html) | A component index with examples, event logs, markup, and links to live authentication | Static preview |
 | [Workspace](../demo/entity-workspace.html) | Playlist navigation, selection, filtering, pagination, and the detail drawer with sample JSON data | Static preview |
 | [Authentication](../demo/tauth-demo.html) | Provider chooser variants, header or standalone sign-in, password forms, account actions, user menu, and diagnostics | Static provider preview. Sign-in and account actions use TAuth |
 
@@ -19,7 +19,11 @@ npm run demo:serve
 
 Open `http://127.0.0.1:4177/`. The server sends `Cache-Control: no-store` for local demo assets.
 
-The overview links directly to the workspace. The workspace loads the bundled sample JSON over HTTP.
+The overview and workspace load the same [sample library](../demo/entity-workspace.json). Select a video and choose **Full workspace**. The URL carries the playlist and video IDs. The workspace highlights that video and leaves the checkboxes clear. Search covers loaded videos. The selection count includes videos hidden by a filter.
+
+On phones, use the section and playlist selectors. Select a title to open the detail drawer. Press Escape or use the close button to return to the title.
+
+Each gallery component has a direct link, such as [the detail drawer](../demo/components.html#mpr-detail-drawer). Use **Events** and **Markup** to inspect the example. The theme example runs in its own document so it can change colors independently of the site. The published site reads its version from the release marker and links to the matching source and documentation.
 Authentication starts on Providers. This view displays Google, Apple, and email options and records provider and email-mode intents locally. Sign-in and Account use the configured TAuth session and endpoints.
 
 ## HTTP TAuth stack
@@ -99,13 +103,13 @@ This test does not qualify certificate verification or external SMTP providers.
 
 ## Canonical browser contract
 
-The Authentication document includes `mpr-ui.css` and a `data-mpr-ui-bundle-src` marker. Sign-in and Account start in this order.
+The Authentication document includes `mpr-ui.css` and a `data-mpr-ui-bundle-src` marker. **Live sign-in** and **Live account** start in this order.
 
 1. The demo mounts the selected header or standalone owner with `data-config-url="./config-ui.yaml"`, then loads `mpr-ui-config.js`.
 2. The config loader loads js-yaml when needed, reads the YAML, and applies the selected environment’s validated provider map to the owner and its forms.
 3. The config loader loads the bundle referenced by the marker. The bundle requests Google Identity Services when it mounts an enabled Google control.
 
-The Providers preview loads the bundle directly to render the chooser.
+**Provider preview** loads the bundle directly to render the chooser.
 The live owners declare `data-allow-unconfigured-origin`. If the YAML has no environment for the page’s origin, the config loader leaves the bundle unloaded and the demo shows Static preview. Config errors keep their normal error handling.
 
 The browser does not load a direct TAuth client and does not issue app-owned password requests.
@@ -182,7 +186,7 @@ The demo uses `current-url` to return to the selected authentication view and pl
 
 ## Email and account demonstration
 
-The Sign-in view demonstrates five `<mpr-password-auth>` modes:
+In **Live sign-in**, choose **Continue with email** for the integrated form or **Email flows** for the five `<mpr-password-auth>` modes:
 
 - `login`
 - `signup`
@@ -212,10 +216,10 @@ proof to the account link endpoint. The panel does not use One Tap.
 
 ## Verification checklist
 
-1. Open `/` and follow **Try the workspace**. Select a playlist, filter or select its videos, and inspect the details.
+1. Open `/`, choose a playlist and a video, and select **Full workspace**. Verify the highlight, filter the list, select videos, and inspect the details.
 2. Open `/demo/components.html` and exercise both dropdown placements, all three section modes, and the theme control variants.
-3. Open `/demo/tauth-demo.html`, choose each provider, and confirm the event output contains provider and email-mode intents only.
-4. Start the full stack with `make up`. Visit Sign-in and verify the config loads before `mpr-ui.js` for each owner placement.
+3. Open `/demo/tauth-demo.html`, choose each provider, and confirm the event log excludes any email address or password you enter.
+4. Start the full stack with `make up`. Visit **Live sign-in** and verify the config loads before `mpr-ui.js` for each owner placement.
 5. Confirm each live view has one configured owner that handles auth requests.
 6. Complete Google or password sign-in and confirm `mpr-ui:auth:authenticated` updates the user menu and diagnostics.
 7. Complete password verification and reset from the links delivered through Pingwin.

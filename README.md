@@ -9,10 +9,10 @@ For other rights, contact [legal@mprlab.com](mailto:legal@mprlab.com) through th
 
 ## See it working
 
-- [Demo overview](https://ui.mprlab.com/): start with the video library preview.
-- [Components](https://ui.mprlab.com/demo/components.html): navigation, themes, settings, catalogs, cards, and legal documents.
+- [Demo overview](https://ui.mprlab.com/): select a playlist and video, then open the same video in the full workspace.
+- [Components](https://ui.mprlab.com/demo/components.html): choose a component to try its controls, inspect its markup, and see its events.
 - [Workspace](https://ui.mprlab.com/demo/entity-workspace.html): browse playlists, filter and select videos, and inspect details.
-- [Authentication](https://ui.mprlab.com/demo/tauth-demo.html): try provider chooser variants, then explore header or standalone sign-in and account actions.
+- [Authentication](https://ui.mprlab.com/demo/tauth-demo.html): preview provider choices locally. Use live sign-in and account controls with TAuth.
 
 The component gallery, workspace, and provider chooser run on the static preview.
 Sign-in and account actions require TAuth and the configured provider services.

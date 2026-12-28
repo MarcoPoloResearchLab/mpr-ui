@@ -23,6 +23,9 @@ const CHALLENGE_VIEWS = Object.freeze({
   'password-link-verify': AUTH_VIEW.ACCOUNT,
 });
 
+/** Password actions that create a session when they succeed. */
+export const SESSION_PASSWORD_MODES = Object.freeze(['login', 'verify-email', 'reset-complete']);
+
 const AUTH_DEMO_PATH = './tauth-demo.html';
 
 export const AUTH_DEMO_ASSET = Object.freeze({
@@ -32,13 +35,17 @@ export const AUTH_DEMO_ASSET = Object.freeze({
 
 export const AUTH_DEMO_EVENT = Object.freeze({
   STATUS_CHANGED: 'mpr-ui:auth:status-change',
+  PASSWORD_STATUS: 'mpr-ui:password-auth:status',
   PASSWORD_MODE_CHANGED: 'mpr-ui:password-auth:mode-change',
   USER_MENU_ITEM: 'mpr-user:menu-item',
 });
 
 export const AUTH_DEMO_TEXT = Object.freeze({
   startupError: 'The authentication example failed to load.',
-  signIn: 'Sign-in',
+  signIn: 'Sign in',
+  emailFlows: 'Email flows',
+  providers: 'Back to providers',
+  session: 'Back to session',
   account: 'Account',
   signedIn: 'Signed in',
   signedOut: 'Signed out',

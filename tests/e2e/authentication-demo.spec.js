@@ -23,6 +23,7 @@ const AUTH_ASSETS = new Set([
   '/demo/demo.css',
   '/demo/demo.js',
   '/demo/constants.js',
+  '/js/core/backendClient.js',
   '/demo/auth-constants.js',
   '/demo/auth-provider-chooser.js',
   '/demo/status-panel.js',
@@ -68,6 +69,9 @@ async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnli
   await page.route('**/*', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.href === DEMO_ORIGIN + '/.mprlab-release.json') {
+      return route.fulfill({ json: { schema_version: 2, version: 'v4.3.22' } });
+    }
     if (url.href === PARSER_URL) {
       return route.fulfill({
         path: join(REPOSITORY_ROOT, 'node_modules/js-yaml/dist/browser/js-yaml.umd.min.js'),
@@ -108,6 +112,9 @@ async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnli
         return authenticated
           ? route.fulfill({ json: { ...FIXTURE_PROFILE, display: accountName }, headers })
           : route.fulfill({ status: 204, headers });
+      case '/auth/password/signup':
+      case '/auth/password/reset/start':
+        return route.fulfill({ status: 202, json: {}, headers });
       case '/auth/logout':
         authenticated = false;
         return route.fulfill({ status: 204, headers });
@@ -321,7 +328,8 @@ test('standalone keeps a pending account challenge through sign-in and preserves
   });
   expect(appleReturnUrl).toBe(AUTH_URL + '?view=sign-in&surface=standalone');
 
-  await page.locator('mpr-password-auth').getByRole('button', { name: 'Forgot password?' }).click();
+  await page.getByRole('button', { name: 'Email flows' }).click();
+  await page.locator('[data-auth-flow-slot] mpr-password-auth').getByRole('button', { name: 'Forgot password?' }).click();
   await expect(flowPicker).toHaveValue('reset-start');
   await flowPicker.selectOption('signup');
   await expect(page.locator('mpr-password-auth[mode="signup"]').getByRole('button', { name: 'Create account' })).toBeVisible();
@@ -426,4 +434,69 @@ test('a delayed unlink response preserves a later link for the same Google accou
   await expect.poll(() => page.evaluate(() => window['accountUpdates'])).toEqual(['google-link', 'google-link', 'unlink']);
   await flowPicker.selectOption('unlink');
   await expect(unlink.getByRole('option', { name: 'Google' })).toHaveAttribute('value', '0');
+});
+
+for (const surface of ['standalone', 'header']) {
+  test('the ' + surface + ' example is the only session owner and shows one email form', async ({ page }) => {
+    await stubAuthDemo(page);
+    await visitAuthDemo(page, AUTH_URL + '?view=sign-in&surface=' + surface);
+    await expect(page.locator('[data-demo-header] mpr-header')).toHaveCount(1);
+    await expect(page.locator('mpr-header[auth-config],mpr-login-button[auth-config]')).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'View source' })).toHaveAttribute('href', /blob\/v4\.3\.22\/demo\/tauth-demo.html$/);
+    await expect(page.locator('mpr-password-auth:visible')).toHaveCount(0);
+    await page.locator('#demo-auth-owner').getByRole('button', { name: 'Continue with email' }).click();
+    await expect(page.locator('mpr-password-auth:visible')).toHaveCount(1);
+  });
+}
+
+test('session restoration leaves an explicit email challenge visible', async ({ page }) => {
+  await stubAuthDemo(page);
+  await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+  await signInWithEmail(page.locator('#demo-auth-owner'));
+  const status = page.locator('[data-demo-auth-status]');
+  await expect(status).toHaveText('Signed in');
+  await visitAuthDemo(page, AUTH_URL + '?auth_action=verify-email#token=fixture-verify-email');
+  await expect(status).toHaveText('Signed in');
+  const verify = page.getByRole('button', { name: 'Verify email', exact: true });
+  await expect(verify).toBeVisible();
+  await verify.click();
+  await expect(page.locator('[data-auth-owner-slot]')).toBeVisible();
+});
+
+for (const { action, submitLabel, message } of [
+  { action: 'signup', submitLabel: 'Create account', message: 'Completed.' },
+  { action: 'reset-start', submitLabel: 'Send reset instructions', message: /^Check your email/ },
+]) {
+  test('a signed-in visitor sees the ' + action + ' confirmation', async ({ page }) => {
+    await stubAuthDemo(page);
+    await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+    await signInWithEmail(page.locator('#demo-auth-owner'));
+    const status = page.locator('[data-demo-auth-status]');
+    await expect(status).toHaveText('Signed in');
+    await page.goto('about:blank');
+    await visitAuthDemo(page, AUTH_URL + '?view=sign-in#email-flows');
+    await expect(status).toHaveText('Signed in');
+    await page.locator('[data-auth-flow]').selectOption(action);
+    const form = page.locator('[data-auth-flow-slot] mpr-password-auth');
+    await form.getByLabel('Email', { exact: true }).fill(FIXTURE_PROFILE.user_email);
+    if (action === 'signup') await form.getByLabel('Password', { exact: true }).fill('Synthetic-Original-1');
+    await form.getByRole('button', { name: submitLabel, exact: true }).click();
+    await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
+    await expect(form.getByText(message)).toBeVisible();
+    await page.getByRole('button', { name: 'Back to session' }).click();
+    await expect(page.locator('[data-auth-owner-slot]')).toBeVisible();
+  });
+}
+
+test('the header email form fits the narrowest phone viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await stubAuthDemo(page);
+  await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+  const owner = page.locator('#demo-auth-owner');
+  await owner.getByRole('button', { name: 'Continue with email' }).click();
+  const popup = owner.locator('[data-mpr-auth-email-panel]');
+  await expect(popup).toBeVisible();
+  const bounds = await popup.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
 });

@@ -6,9 +6,11 @@ import {
   AUTH_DEMO_TEXT,
   AUTH_SURFACE,
   AUTH_VIEW,
+  SESSION_PASSWORD_MODES,
   createAuthDemoLink,
   readAuthDemoRoute,
 } from './auth-constants.js';
+import { sourceRoot } from './demo.js';
 import { bindProviderPreview } from './auth-provider-chooser.js';
 import { bindAuthStatus } from './status-panel.js';
 import { bindSettingsDialog, SETTINGS_MENU_ACTION } from './tauth-settings-modal.js';
@@ -58,6 +60,10 @@ function mountTemplate(host, templateId) {
   }
 
   host.replaceChildren(template.content.cloneNode(true));
+  sourceRoot.then(root => {
+    if (!root) return;
+    for (const link of host.querySelectorAll('a[data-source]')) link.setAttribute('href', root + link.getAttribute('data-source'));
+  });
 }
 
 /**
@@ -95,7 +101,7 @@ function configureNavigation(scope, dimension, selected, hrefFor) {
 /**
  * @param {HTMLElement} host
  * @param {AuthDemoRoute} route
- * @param {typeof AUTH_LIVE_FLOWS[AUTH_VIEW.SIGN_IN]} flow
+ * @param {typeof AUTH_LIVE_FLOWS[keyof typeof AUTH_LIVE_FLOWS]} flow
  */
 function mountFlow(host, route, flow) {
   mountTemplate(host, flow.template);
@@ -123,7 +129,7 @@ function mountFlow(host, route, flow) {
 /**
  * @param {HTMLElement} host
  * @param {AuthDemoRoute} route
- * @param {typeof AUTH_LIVE_FLOWS[AUTH_VIEW.SIGN_IN]} flow
+ * @param {typeof AUTH_LIVE_FLOWS[keyof typeof AUTH_LIVE_FLOWS]} flow
  */
 function mountLiveDemo(host, route, flow) {
   mountTemplate(host, 'auth-live-template');
@@ -142,7 +148,29 @@ function mountLiveDemo(host, route, flow) {
   userMenu.setAttribute('logout-url', logoutLink);
   userMenu.setAttribute('menu-items', JSON.stringify(SETTINGS_MENU));
 
-  mountFlow(requireElement(host, '[data-auth-flow-slot]'), route, flow);
+  const flowSlot = requireElement(host, '[data-auth-flow-slot]');
+  mountFlow(flowSlot, route, flow);
+  if (route.view === AUTH_VIEW.SIGN_IN) {
+    const toggle = requireElement(host, '[data-email-toggle]');
+    const ownerSlot = requireElement(host, '[data-auth-owner-slot]');
+    function setEmailView(expanded) {
+      flowSlot.hidden = !expanded;
+      ownerSlot.hidden = expanded;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      const signedIn = owner.getAttribute('data-mpr-auth-status') === 'authenticated';
+      const backLabel = signedIn ? AUTH_DEMO_TEXT.session : AUTH_DEMO_TEXT.providers;
+      toggle.textContent = expanded ? backLabel : AUTH_DEMO_TEXT.emailFlows;
+      toggle.hidden = signedIn && !expanded;
+    }
+    setEmailView(route.challenge !== null || location.hash === '#email-flows');
+    toggle.addEventListener('click', () => setEmailView(flowSlot.hidden));
+    owner.addEventListener(AUTH_DEMO_EVENT.STATUS_CHANGED, () => setEmailView(!flowSlot.hidden));
+    flowSlot.querySelector(flow.form).addEventListener(AUTH_DEMO_EVENT.PASSWORD_STATUS, /** @param {CustomEvent} event */ event => {
+      const { mode, status } = event.detail;
+      if (status === 'success' && SESSION_PASSWORD_MODES.includes(mode)) setEmailView(false);
+    });
+  }
+  if (location.hash === '#diagnostics') requireElement(host, '#diagnostics').setAttribute('open', '');
   bindAuthStatus(owner, requireElement(host, '[data-demo-auth-status]'));
 
   const dialog = document.getElementById('demo-settings-modal');

@@ -12,6 +12,7 @@ const LOCAL_DEMO_BASE_URL = 'http://127.0.0.1:4177';
 
 module.exports = defineConfig({
   testDir: 'tests/e2e',
+  reporter: process.env.CI ? 'line' : 'list',
   testIgnore: hasLiveDemoBaseUrl ? [] : OPTIONAL_LIVE_DEMO_SPECS,
   timeout: 30000,
   expect: {

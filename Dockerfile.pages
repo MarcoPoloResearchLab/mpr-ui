@@ -5,6 +5,8 @@ COPY reader-synchronization.mjs reader-synchronization.d.mts /
 COPY docs/reader-synchronization.md docs/reader-adapters.mjs /docs/
 COPY data/product-catalog.json /data/
 COPY docs/product-catalog.md docs/product-catalog-verification.json /docs/
+COPY js/core/backendClient.js /js/core/
+COPY demo/video-library.js demo/video-details.js /demo/
 COPY demo/constants.js demo/demo.js demo/demo.css demo/demo-user.svg demo/config-ui.yaml /demo/
 COPY demo/components.html demo/components.js demo/components.css /demo/
 COPY demo/tauth-demo.html demo/tauth-demo.js demo/tauth-demo.css demo/auth-constants.js /demo/

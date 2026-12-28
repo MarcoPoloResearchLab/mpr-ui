@@ -1,88 +1,75 @@
+// @ts-check
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fixture = require('../demo/entity-workspace.json');
 
-function createElement(tagName) {
-  const attributes = {};
-  return {
-    attributes,
-    children: [],
-    className: '',
-    tagName: String(tagName || '').toUpperCase(),
-    textContent: '',
-    appendChild(child) {
-      this.children.push(child);
-      return child;
-    },
-    append() {
-      for (let index = 0; index < arguments.length; index += 1) {
-        this.appendChild(arguments[index]);
-      }
-    },
-    getAttribute(name) {
-      return Object.prototype.hasOwnProperty.call(attributes, name)
-        ? attributes[name]
-        : null;
-    },
-    setAttribute(name, value) {
-      attributes[String(name)] = String(value);
-    },
-  };
+async function loadLibrary() {
+  const source = readFileSync(join(__dirname, '../demo/video-library.js'));
+  return import('data:text/javascript;base64,' + source.toString('base64'));
 }
 
-function loadEntityWorkspaceHooks() {
-  const modulePath = path.join(__dirname, '..', 'demo', 'entity-workspace.js');
-  const source = fs.readFileSync(modulePath, 'utf8');
-  const instrumented =
-    source +
-    '\n' +
-    'globalThis.__TEST_HOOKS__ = { createVideoDrawerBody: createVideoDrawerBody };\n';
-  const documentStub = {
-    addEventListener() {},
-    createElement,
-  };
-  const sandbox = {
-    console,
-    document: documentStub,
-    fetch() {
-      throw new Error('unexpected fetch');
-    },
-    window: { location: { protocol: 'https:', pathname: '/demo/entity-workspace.html' } },
-  };
-  sandbox.global = sandbox;
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(instrumented, sandbox, { filename: modulePath });
-  return sandbox.__TEST_HOOKS__;
-}
+test('the overview and workspace resolve the same playlist, video and loaded pages', async () => {
+  const { readLibrary, readLocation, workspaceLink } = await loadLibrary();
+  const library = readLibrary(fixture);
+  for (const [query, playlist, video, pages] of [
+    ['', 'launch-queue', 'launch-briefing', 1],
+    ['playlist=field-notes', 'field-notes', 'field-notes-01', 1],
+    ['playlist=launch-queue&video=launch-trailer-cut', 'launch-queue', 'launch-trailer-cut', 2],
+  ]) {
+    const result = readLocation(library, new URLSearchParams(query));
+    assert.equal(result.playlist.id, playlist);
+    assert.equal(result.video.id, video);
+    assert.equal(result.pages, pages);
+    const link = workspaceLink('https://demo.test/demo/entity-workspace.html', playlist, video);
+    assert.deepEqual(readLocation(library, new URL(link).searchParams), result);
+  }
+  for (const query of ['playlist=invalid', 'playlist=live-cuts&video=launch-briefing', 'video=unknown']) {
+    assert.throws(() => readLocation(library, new URLSearchParams(query)), /playlist|video/i);
+  }
+});
 
-test('video drawer keeps the tag wrapper for layout styling', () => {
-  const hooks = loadEntityWorkspaceHooks();
-  const drawerBody = hooks.createVideoDrawerBody({
-    title: 'Launch briefing',
-    meta: '8m',
-    summary: 'Launch summary',
-    metric: 'Watch now',
-    footer: 'unused',
-    status: 'Ready',
-    watchScore: '98',
-    owner: 'Ops desk',
-    accent: '#0ea5e9',
-    accentAlt: '#022c43',
-    thumbnailLabel: 'Thumb',
-    tags: ['science', 'briefing', 'priority'],
-    details: ['Scene one', 'Scene two'],
-  });
+test('the library rejects inconsistent sample data before rendering', async () => {
+  const { readLibrary } = await loadLibrary();
+  for (const change of [
+    data => { data.defaults.playlistId = 'missing'; },
+    data => { data.playlists[0].videoCount++; },
+    data => { data.sections = []; },
+    data => { data.videosByPlaylistId['launch-queue'][0].items[0].meta = 'invalid'; },
+    data => { data.playlists[0].sectionKey = 'missing'; },
+    data => { data.videosByPlaylistId['launch-queue'][0].items[0].tags = null; },
+  ]) {
+    const copy = structuredClone(fixture);
+    change(copy);
+    assert.throws(() => readLibrary(copy));
+  }
+});
 
-  const statsPanel = drawerBody.children[1];
-  const tagRow = statsPanel.children[1];
+test('search covers only loaded videos and tracks hidden selections', async () => {
+  const { readLibrary, videoList } = await loadLibrary();
+  const playlist = readLibrary(fixture).playlists[0];
+  for (const [pages, query, count, hidden] of [
+    [1, '', 3, 0], [1, '  CAPTION WALKTHROUGH  ', 1, 1], [1, 'Trailer cut', 0, 1],
+    [2, 'Trailer cut', 1, 1], [2, 'thumbnail swap', 0, 1], [2, 'briefing', 1, 0],
+  ]) {
+    const result = videoList(playlist, pages, query, ['launch-briefing']);
+    assert.equal(result.videos.length, count);
+    assert.equal(result.hiddenCount, hidden);
+    assert.equal(result.loadedCount, pages * 3);
+  }
+  assert.equal(playlist.pages[0][0].duration, '7:21');
+  assert.equal(playlist.pages[0][0].date, 'Mar 8, 2026');
+  assert.equal(playlist.pages[0][0].dateLabel, 'Published');
+});
 
-  assert.equal(tagRow.className, 'entity-demo__drawer-tags');
-  assert.deepEqual(
-    tagRow.children.map((child) => child.textContent),
-    ['science', 'briefing', 'priority'],
-  );
+test('the site pins source links to the published release and rejects invalid markers', async () => {
+  const source = readFileSync(join(__dirname, '../demo/constants.js'));
+  const { releaseSource } = await import('data:text/javascript;base64,' + source.toString('base64'));
+  assert.match(releaseSource({ schema_version: 2, version: 'v4.3.22' }), /blob\/v4\.3\.22\/$/);
+  for (const version of ['master', '../secret', 'v1.2.3/other']) {
+    assert.throws(() => releaseSource({ schema_version: 2, version }));
+  }
 });

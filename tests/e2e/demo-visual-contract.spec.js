@@ -210,6 +210,7 @@ test.describe('F010: public demos share the compact MPR shell', () => {
       await expect(trigger).toBeFocused();
     }
 
+    await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-footer');
     const footer = page.locator('#gallery-footer');
     const footerTrigger = footer.locator('[data-mpr-footer="dropdown"] [data-mpr-dropdown="trigger"]');
     await footerTrigger.click();
@@ -241,12 +242,17 @@ test.describe('F010: public demos share the compact MPR shell', () => {
       await expect(eventLog).toContainText(new RegExp('mpr-auth-provider:select[^\\n]*' + provider, 'i'));
     }
     await expect(chooser.locator('[data-mpr-auth-provider-chooser="email-panel"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to providers' }).click();
+    await expect(chooser.locator('[data-mpr-auth-provider="email"]')).toBeFocused();
+    await expect(chooser.locator('[data-mpr-auth-provider-chooser="email-panel"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Markup' }).click();
+    await expect(page.locator('#provider-demo-markup')).toContainText('mpr-auth-provider-chooser');
   });
 
   test('the featured workspace opens directly and shows video details', async ({ page }) => {
     await page.goto(DEMO_BASE_URL + '/');
-    await page.getByRole('link', { name: 'Try the workspace' }).click();
-    await expect(page).toHaveURL(DEMO_BASE_URL + '/demo/entity-workspace.html');
+    await page.getByRole('link', { name: 'Full workspace' }).click();
+    await expect(page).toHaveURL(DEMO_BASE_URL + '/demo/entity-workspace.html?playlist=launch-queue&video=launch-briefing');
     await page.locator('[data-demo-video-action="details"]').first().click();
     const detailDrawer = page.locator('#entity-demo-drawer');
     await expect(detailDrawer).toHaveAttribute('data-mpr-detail-drawer-open', 'true');
@@ -262,16 +268,17 @@ test.describe('F010: public demos share the compact MPR shell', () => {
   for (const viewport of VIEWPORTS) {
     test('the scoped theme specimen exposes four working quadrant points on ' + viewport.name, async ({ page }) => {
       await page.setViewportSize(viewport);
-      await page.goto(DEMO_BASE_URL + '/demo/components.html');
+      await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-theme-toggle');
       await page.getByLabel('Theme control', { exact: true }).selectOption('quadrant');
-      const toggleHost = page.locator('#gallery-theme-toggle');
+      const frame = page.frameLocator('#theme-example');
+      const toggleHost = frame.locator('#gallery-theme-toggle');
       await expect(toggleHost).toHaveAttribute('data-mpr-theme-toggle-variant', 'square');
       const control = toggleHost.locator('button[data-mpr-theme-toggle="control"][data-variant="square"]');
       const grid = control.locator('[data-mpr-theme-toggle="grid"]');
       const points = grid.locator('[data-mpr-theme-toggle="quad"]');
       await expect(control).toBeVisible();
       await expect(points).toHaveCount(4);
-      await expect(points.and(page.locator('[data-quad-enabled="true"]'))).toHaveCount(4);
+      await expect(grid.locator('[data-mpr-theme-toggle="quad"][data-quad-enabled="true"]')).toHaveCount(4);
 
       // Read the four named modes from the specimen's public configuration.
       const themeConfigSource = await toggleHost.getAttribute('theme-config');
@@ -298,9 +305,64 @@ test.describe('F010: public demos share the compact MPR shell', () => {
           },
         });
         await expect(control).toHaveAttribute('data-square-mode', selectedMode);
-        await expect(page.locator('#gallery-theme-preview')).toHaveAttribute('data-gallery-mode', selectedMode);
+        await expect(frame.locator('#gallery-theme-preview')).toHaveAttribute('data-gallery-mode', selectedMode);
       }
       await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(15, 17, 20)');
     });
   }
+});
+
+test('the gallery navigates by component and displays live drawer events and markup', async ({ page }) => {
+  await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-detail-drawer');
+  await expect(page.locator('#component-picker option')).toHaveCount(22);
+  await page.getByLabel('Placement', { exact: true }).selectOption('left');
+  const trigger = page.getByRole('button', { name: 'Video details' });
+  await trigger.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('#gallery-events')).toContainText('mpr-detail-drawer:close');
+  await page.getByRole('button', { name: 'Markup' }).click();
+  await expect(page.locator('#gallery-markup')).toContainText('placement="left"');
+  await expect(page.locator('#gallery-markup')).toContainText('Studio briefing');
+  await expect(page.locator('#gallery-stage')).toContainText('7:21');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#component-picker').selectOption('mpr-settings');
+  await expect(page).toHaveURL(/#mpr-settings$/);
+  await page.goBack();
+  await expect(trigger).toBeVisible();
+});
+
+test('site theme persists separately from the theme example', async ({ page }) => {
+  await page.goto(DEMO_BASE_URL + '/');
+  await page.locator('[data-demo-header] mpr-theme-toggle input').click();
+  await expect(page.locator('body')).toHaveAttribute('data-mpr-theme', 'light');
+  await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-theme-toggle');
+  await page.getByLabel('Theme control', { exact: true }).selectOption('cycle');
+  await page.frameLocator('#theme-example').locator('mpr-theme-toggle button').click();
+  await expect(page.locator('body')).toHaveAttribute('data-mpr-theme', 'light');
+  await expect(page.locator('[data-demo-header] mpr-theme-toggle input')).not.toBeChecked();
+});
+
+test('Back closes a gallery drawer and restores page interaction', async ({ page }) => {
+  await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-settings');
+  await page.locator('#component-list a[href="#mpr-detail-drawer"]').click();
+  await page.getByRole('button', { name: 'Video details' }).click();
+  await expect(page.locator('#demo-main')).toHaveJSProperty('inert', true);
+  await page.goBack();
+  await expect(page.locator('#demo-main')).toHaveJSProperty('inert', false);
+  await expect(page.locator('#gallery-stage mpr-settings')).toBeVisible();
+  await page.getByRole('link', { name: 'Workspace', exact: true }).click();
+  await expect(page.locator('#entity-demo-loaded')).toBeVisible();
+});
+
+test('skip to content keeps the active component and its live selection markup', async ({ page }) => {
+  await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-entity-tile');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#demo-main')).toBeFocused();
+  await expect(page).toHaveURL(/#mpr-entity-tile$/);
+  await page.locator('#gallery-stage button').click();
+  await page.getByRole('button', { name: 'Markup' }).click();
+  await expect(page.locator('#gallery-markup')).toContainText('aria-pressed="true"');
 });
