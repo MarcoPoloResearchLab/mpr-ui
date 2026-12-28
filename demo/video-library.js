@@ -1,5 +1,20 @@
 // @ts-check
 
+/**
+ * @typedef {{key: string, label: string}} Section
+ * @typedef {{id: string, title: string, summary: string, status: string, owner: string,
+ *   footer: string, metric: string, watchScore: string, meta: string,
+ *   tags: string[], details: string[]}} VideoRecord
+ * @typedef {VideoRecord & {search: string, dateLabel: string, date: string, duration: string}} Video
+ * @typedef {{id: string, sectionKey: string, title: string, owner: string, visibility: string,
+ *   description: string, summary: string, videoCount: number, tags: string[],
+ *   stats: {label: string, value: string}[]}} PlaylistRecord
+ * @typedef {PlaylistRecord & {pages: Video[][]}} Playlist
+ * @typedef {{defaults: {playlistId: string, sectionKey: string}, sections: Section[],
+ *   playlists: PlaylistRecord[], videosByPlaylistId: Record<string, {items: VideoRecord[]}[]>}} Catalog
+ * @typedef {{sections: Section[], playlists: Playlist[], defaults: Catalog['defaults']}} Library
+ */
+
 const VIDEO_META = /^(Published|Captured) (.+) · (\d+)m ([0-5]\d)s$/;
 const PLAYLIST_ID = 'playlist';
 const VIDEO_ID = 'video';
@@ -12,6 +27,7 @@ function requireStrings(record, fields) {
   }
 }
 
+/** @param {VideoRecord} video @returns {Video} */
 function readVideo(video) {
   requireStrings(video, ['id', 'title', 'summary', 'status', 'owner', 'footer', 'metric', 'watchScore', 'meta']);
   const parts = VIDEO_META.exec(video.meta);
@@ -24,7 +40,11 @@ function readVideo(video) {
   return { ...video, search, dateLabel, date, duration: minutes + ':' + seconds };
 }
 
-/** Validate the sample catalog and assemble each playlist with its pages. */
+/**
+ * Validate the sample catalog and assemble each playlist with its pages.
+ * @param {Catalog} catalog
+ * @returns {Library}
+ */
 export function readLibrary({ defaults, sections, playlists, videosByPlaylistId }) {
   if (!Array.isArray(sections) || !Array.isArray(playlists) || !sections.length || !playlists.length) {
     throw new Error('Missing library sections or playlists');
@@ -62,7 +82,11 @@ export function readLibrary({ defaults, sections, playlists, videosByPlaylistId 
   return { sections, playlists: catalog, defaults };
 }
 
-/** Resolve an explicit playlist and video, including videos after the first page. */
+/**
+ * Resolve an explicit playlist and video, including videos after the first page.
+ * @param {Library} library
+ * @param {URLSearchParams} query
+ */
 export function readLocation(library, query) {
   const playlistId = query.has(PLAYLIST_ID) ? query.get(PLAYLIST_ID) : library.defaults.playlistId;
   const playlist = library.playlists.find(entry => entry.id === playlistId);
@@ -81,7 +105,13 @@ export function workspaceLink(address, playlistId, videoId) {
   return destination.href;
 }
 
-/** Return the visible rows, loaded count and number of selected rows hidden by search. */
+/**
+ * Return the visible rows, loaded count and number of selected rows hidden by search.
+ * @param {Playlist} playlist
+ * @param {number} pageCount
+ * @param {string} query
+ * @param {string[]} selectedIds
+ */
 export function videoList(playlist, pageCount, query, selectedIds) {
   const loaded = playlist.pages.slice(0, pageCount).flat();
   const term = query.trim().toLowerCase();
