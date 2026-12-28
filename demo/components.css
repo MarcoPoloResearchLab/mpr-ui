@@ -131,7 +131,7 @@
 .gallery-specimen { display: grid; grid-template-columns: minmax(0, 1fr); gap: .875rem; }
 #gallery-guide, #gallery-events, #gallery-events p { margin: 0; }
 #gallery-controls:empty { display: none; }
-#gallery-controls label { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+#gallery-controls { gap: .5rem; }
 #gallery-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
