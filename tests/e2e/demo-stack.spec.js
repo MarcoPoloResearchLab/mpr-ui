@@ -38,7 +38,7 @@ test('the live stack serves the canonical four-page demo navigation', async ({ p
 
   for (const name of ['Components', 'Workspace', 'Authentication']) {
     await nav.getByRole('link', { name, exact: true }).click();
-    await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: name === 'Workspace' ? 'Video library' : name, exact: true, level: 1 })).toBeVisible();
     await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('[data-config-url]')).toHaveCount(0);
     await expect(page.locator('script[src$="/tauth.js"]')).toHaveCount(0);
@@ -55,7 +55,9 @@ test('the local email fixture signs in without browser errors', async ({ page })
   page.on('pageerror', (error) => browserErrors.push(error.message));
 
   await page.goto(new URL(AUTH_DEMO_PATH + '?view=sign-in', BASE_URL).href);
-  const form = page.locator('mpr-password-auth[auth-target="#demo-auth-owner"]');
+  const owner = page.locator('#demo-auth-owner');
+  await owner.getByRole('button', { name: 'Continue with email' }).click();
+  const form = owner.locator('mpr-password-auth');
   await form.getByLabel('Email', { exact: true }).fill('demo@mprlab.local');
   await form.getByLabel('Password', { exact: true }).fill('mpr-ui-demo');
   await form.getByRole('button', { name: 'Sign in', exact: true }).click();
