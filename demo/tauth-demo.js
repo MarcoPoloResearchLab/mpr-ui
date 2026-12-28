@@ -9,6 +9,7 @@ import {
   createAuthDemoLink,
   readAuthDemoRoute,
 } from './auth-constants.js';
+import { sourceRoot } from './demo.js';
 import { bindProviderPreview } from './auth-provider-chooser.js';
 import { bindAuthStatus } from './status-panel.js';
 import { bindSettingsDialog, SETTINGS_MENU_ACTION } from './tauth-settings-modal.js';
@@ -58,6 +59,10 @@ function mountTemplate(host, templateId) {
   }
 
   host.replaceChildren(template.content.cloneNode(true));
+  sourceRoot.then(root => {
+    if (!root) return;
+    for (const link of host.querySelectorAll('a[data-source]')) link.href = root + link.dataset.source;
+  });
 }
 
 /**
@@ -142,7 +147,27 @@ function mountLiveDemo(host, route, flow) {
   userMenu.setAttribute('logout-url', logoutLink);
   userMenu.setAttribute('menu-items', JSON.stringify(SETTINGS_MENU));
 
-  mountFlow(requireElement(host, '[data-auth-flow-slot]'), route, flow);
+  const flowSlot = requireElement(host, '[data-auth-flow-slot]');
+  mountFlow(flowSlot, route, flow);
+  if (route.view === AUTH_VIEW.SIGN_IN) {
+    const toggle = requireElement(host, '[data-email-toggle]');
+    const ownerSlot = requireElement(host, '[data-auth-owner-slot]');
+    function setEmailView(expanded) {
+      flowSlot.hidden = !expanded;
+      ownerSlot.hidden = expanded;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = expanded ? AUTH_DEMO_TEXT.providers : AUTH_DEMO_TEXT.emailFlows;
+    }
+    toggle.hidden = false;
+    setEmailView(route.challenge !== null || location.hash === '#email-flows');
+    toggle.addEventListener('click', () => setEmailView(flowSlot.hidden));
+    owner.addEventListener(AUTH_DEMO_EVENT.STATUS_CHANGED, () => {
+      const signedIn = owner.getAttribute('data-mpr-auth-status') === 'authenticated';
+      if (signedIn) setEmailView(false);
+      toggle.hidden = signedIn;
+    });
+  }
+  if (location.hash === '#diagnostics') requireElement(host, '#diagnostics').setAttribute('open', '');
   bindAuthStatus(owner, requireElement(host, '[data-demo-auth-status]'));
 
   const dialog = document.getElementById('demo-settings-modal');
