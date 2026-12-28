@@ -32,6 +32,7 @@ export const AUTH_DEMO_ASSET = Object.freeze({
 
 export const AUTH_DEMO_EVENT = Object.freeze({
   STATUS_CHANGED: 'mpr-ui:auth:status-change',
+  PASSWORD_STATUS: 'mpr-ui:password-auth:status',
   PASSWORD_MODE_CHANGED: 'mpr-ui:password-auth:mode-change',
   USER_MENU_ITEM: 'mpr-user:menu-item',
 });
@@ -41,6 +42,7 @@ export const AUTH_DEMO_TEXT = Object.freeze({
   signIn: 'Sign in',
   emailFlows: 'Email flows',
   providers: 'Back to providers',
+  session: 'Back to session',
   account: 'Account',
   signedIn: 'Signed in',
   signedOut: 'Signed out',
