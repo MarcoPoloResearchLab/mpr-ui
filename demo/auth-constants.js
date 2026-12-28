@@ -38,7 +38,9 @@ export const AUTH_DEMO_EVENT = Object.freeze({
 
 export const AUTH_DEMO_TEXT = Object.freeze({
   startupError: 'The authentication example failed to load.',
-  signIn: 'Sign-in',
+  signIn: 'Sign in',
+  emailFlows: 'Email flows',
+  providers: 'Back to providers',
   account: 'Account',
   signedIn: 'Signed in',
   signedOut: 'Signed out',
