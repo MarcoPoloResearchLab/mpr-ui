@@ -20,6 +20,9 @@ services:
       - ./README.md:/app/www/README.md:ro
       - ./ARCHITECTURE.md:/app/www/ARCHITECTURE.md:ro
       - ./CHANGELOG.md:/app/www/CHANGELOG.md:ro
+      - ./js/core/backendClient.js:/app/www/js/core/backendClient.js:ro
+      - ./demo/video-library.js:/app/www/demo/video-library.js:ro
+      - ./demo/video-details.js:/app/www/demo/video-details.js:ro
       - ./demo/constants.js:/app/www/demo/constants.js:ro
       - ./demo/demo.js:/app/www/demo/demo.js:ro
       - ./demo/demo.css:/app/www/demo/demo.css:ro
