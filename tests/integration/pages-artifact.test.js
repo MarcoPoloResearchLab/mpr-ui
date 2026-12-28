@@ -122,7 +122,7 @@ test('Pages ships the reader, exports four demos and confines live auth controls
     assert.deepEqual(artifactInventory, contentInventory(resolve(temporaryRoot, 'second')));
     for (const artifactPath of artifactPaths) {
       if (READER_FILES.includes(artifactPath)) continue;
-      assert.match(artifactPath, /^(?:index\.html|mpr-ui(?:-config)?\.js|mpr-ui\.css|product-catalog\.mjs|product-directory\.css|data\/product-catalog\.json|README\.md|ARCHITECTURE\.md|CHANGELOG\.md|LICENSE|COMMERCIAL_LICENSE\.md|CONTRIBUTOR_LICENSE\.md|(?:demo|docs)\/[^/]+\.(?:html|js|css|svg|json|yaml|md))$/);
+      assert.match(artifactPath, /^(?:index\.html|mpr-ui(?:-config)?\.js|mpr-ui\.css|js\/core\/backendClient\.js|product-catalog\.mjs|product-directory\.css|data\/product-catalog\.json|README\.md|ARCHITECTURE\.md|CHANGELOG\.md|LICENSE|COMMERCIAL_LICENSE\.md|CONTRIBUTOR_LICENSE\.md|(?:demo|docs)\/[^/]+\.(?:html|js|css|svg|json|yaml|md))$/);
       assert.doesNotMatch(artifactPath, /(?:tauth-config|bootstrap|\.env|test|release_helper)/);
     }
     for (const requiredPath of ['index.html', 'mpr-ui.js', 'demo/config-ui.yaml', 'docs/custom-elements.md', 'product-catalog.mjs', 'product-directory.css', 'data/product-catalog.json', 'docs/product-catalog.md', 'docs/maintainer-guide.md', 'docs/auth-form-locales.md', 'LICENSE', 'COMMERCIAL_LICENSE.md', 'CONTRIBUTOR_LICENSE.md']) {
@@ -153,6 +153,9 @@ test('Pages ships the reader, exports four demos and confines live auth controls
       }));
       await context.route(`${PUBLIC_ORIGIN}/**`, async (route) => {
         const pathname = new URL(route.request().url()).pathname;
+        if (pathname === '/.mprlab-release.json') {
+          return route.fulfill({ json: { schema_version: 2, version: 'v4.3.22' } });
+        }
         const assetPath = pathname === '/' ? 'index.html' : pathname.slice(1);
         if (!Object.hasOwn(artifactInventory, assetPath)) {
           await route.fulfill({ status: 404 });
