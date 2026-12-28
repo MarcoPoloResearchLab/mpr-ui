@@ -278,7 +278,7 @@ test.describe('F010: public demos share the compact MPR shell', () => {
       const points = grid.locator('[data-mpr-theme-toggle="quad"]');
       await expect(control).toBeVisible();
       await expect(points).toHaveCount(4);
-      await expect(points.and(frame.locator('[data-quad-enabled="true"]'))).toHaveCount(4);
+      await expect(grid.locator('[data-mpr-theme-toggle="quad"][data-quad-enabled="true"]')).toHaveCount(4);
 
       // Read the four named modes from the specimen's public configuration.
       const themeConfigSource = await toggleHost.getAttribute('theme-config');
@@ -340,4 +340,27 @@ test('site theme persists separately from the theme example', async ({ page }) =
   await page.frameLocator('#theme-example').locator('mpr-theme-toggle button').click();
   await expect(page.locator('body')).toHaveAttribute('data-mpr-theme', 'light');
   await expect(page.locator('[data-demo-header] mpr-theme-toggle input')).not.toBeChecked();
+});
+
+test('Back closes a gallery drawer and restores page interaction', async ({ page }) => {
+  await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-settings');
+  await page.locator('#component-list a[href="#mpr-detail-drawer"]').click();
+  await page.getByRole('button', { name: 'Video details' }).click();
+  await expect(page.locator('#demo-main')).toHaveJSProperty('inert', true);
+  await page.goBack();
+  await expect(page.locator('#demo-main')).toHaveJSProperty('inert', false);
+  await expect(page.locator('#gallery-stage mpr-settings')).toBeVisible();
+  await page.getByRole('link', { name: 'Workspace', exact: true }).click();
+  await expect(page.locator('#entity-demo-loaded')).toBeVisible();
+});
+
+test('skip to content keeps the active component and its live selection markup', async ({ page }) => {
+  await page.goto(DEMO_BASE_URL + '/demo/components.html#mpr-entity-tile');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#demo-main')).toBeFocused();
+  await expect(page).toHaveURL(/#mpr-entity-tile$/);
+  await page.locator('#gallery-stage button').click();
+  await page.getByRole('button', { name: 'Markup' }).click();
+  await expect(page.locator('#gallery-markup')).toContainText('aria-pressed="true"');
 });
