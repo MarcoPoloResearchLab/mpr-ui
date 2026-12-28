@@ -145,3 +145,12 @@ mpr-account-panel[action="unlink"][data-mpr-account-panel-status="empty"] ~ .aut
   .auth-demo-tabs { display: grid; grid-template-columns: auto auto auto; }
   .auth-demo-tabs .demo-button { padding-inline: .25rem; font-size: clamp(.69rem, 3.35vw, .84rem); justify-content: center; }
 }
+
+@media (max-width: 44rem) {
+  .auth-demo-owner mpr-header .mpr-header__inner { position: relative; }
+  .auth-demo-owner mpr-header .mpr-auth-actions { position: static; }
+  .auth-demo-owner mpr-header .mpr-auth-actions > .mpr-auth-actions__email-panel {
+    inline-size: 100%;
+    inset-inline: 0;
+  }
+}
