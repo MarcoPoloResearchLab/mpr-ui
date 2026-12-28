@@ -445,3 +445,17 @@ for (const surface of ['standalone', 'header']) {
     await expect(page.locator('mpr-password-auth:visible')).toHaveCount(1);
   });
 }
+
+test('session restoration leaves an explicit email challenge visible', async ({ page }) => {
+  await stubAuthDemo(page);
+  await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+  await signInWithEmail(page.locator('#demo-auth-owner'));
+  const status = page.locator('[data-demo-auth-status]');
+  await expect(status).toHaveText('Signed in');
+  await visitAuthDemo(page, AUTH_URL + '?auth_action=verify-email#token=fixture-verify-email');
+  await expect(status).toHaveText('Signed in');
+  const verify = page.getByRole('button', { name: 'Verify email', exact: true });
+  await expect(verify).toBeVisible();
+  await verify.click();
+  await expect(page.locator('[data-auth-owner-slot]')).toBeVisible();
+});
