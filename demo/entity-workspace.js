@@ -177,7 +177,7 @@ function mountLibrary(library) {
   sidebar.addEventListener('mpr-sidebar-nav:change', /** @param {CustomEvent} event */ event => {
     const { detail } = event;
     if (overview) choosePlaylist(detail.key);
-    else changePlaylist(sectionPlaylists(detail.key)[0]);
+    else if (detail.key !== playlist.sectionKey) changePlaylist(sectionPlaylists(detail.key)[0]);
   });
   sidebar.setAttribute('dense', 'true');
   playlistPicker.addEventListener('change', () => choosePlaylist(playlistPicker.value));

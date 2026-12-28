@@ -112,6 +112,9 @@ async function stubAuthDemo(page, { origin = DEMO_ORIGIN, configYaml, beforeUnli
         return authenticated
           ? route.fulfill({ json: { ...FIXTURE_PROFILE, display: accountName }, headers })
           : route.fulfill({ status: 204, headers });
+      case '/auth/password/signup':
+      case '/auth/password/reset/start':
+        return route.fulfill({ status: 202, json: {}, headers });
       case '/auth/logout':
         authenticated = false;
         return route.fulfill({ status: 204, headers });
@@ -459,6 +462,31 @@ test('session restoration leaves an explicit email challenge visible', async ({ 
   await verify.click();
   await expect(page.locator('[data-auth-owner-slot]')).toBeVisible();
 });
+
+for (const { action, submitLabel, message } of [
+  { action: 'signup', submitLabel: 'Create account', message: 'Completed.' },
+  { action: 'reset-start', submitLabel: 'Send reset instructions', message: /^Check your email/ },
+]) {
+  test('a signed-in visitor sees the ' + action + ' confirmation', async ({ page }) => {
+    await stubAuthDemo(page);
+    await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+    await signInWithEmail(page.locator('#demo-auth-owner'));
+    const status = page.locator('[data-demo-auth-status]');
+    await expect(status).toHaveText('Signed in');
+    await page.goto('about:blank');
+    await visitAuthDemo(page, AUTH_URL + '?view=sign-in#email-flows');
+    await expect(status).toHaveText('Signed in');
+    await page.locator('[data-auth-flow]').selectOption(action);
+    const form = page.locator('[data-auth-flow-slot] mpr-password-auth');
+    await form.getByLabel('Email', { exact: true }).fill(FIXTURE_PROFILE.user_email);
+    if (action === 'signup') await form.getByLabel('Password', { exact: true }).fill('Synthetic-Original-1');
+    await form.getByRole('button', { name: submitLabel, exact: true }).click();
+    await expect(form).toHaveAttribute('data-mpr-password-auth-status', 'success');
+    await expect(form.getByText(message)).toBeVisible();
+    await page.getByRole('button', { name: 'Back to session' }).click();
+    await expect(page.locator('[data-auth-owner-slot]')).toBeVisible();
+  });
+}
 
 test('the header email form fits the narrowest phone viewport', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });

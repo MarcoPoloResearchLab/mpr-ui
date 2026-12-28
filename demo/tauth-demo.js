@@ -6,6 +6,7 @@ import {
   AUTH_DEMO_TEXT,
   AUTH_SURFACE,
   AUTH_VIEW,
+  SESSION_PASSWORD_MODES,
   createAuthDemoLink,
   readAuthDemoRoute,
 } from './auth-constants.js';
@@ -165,9 +166,8 @@ function mountLiveDemo(host, route, flow) {
     toggle.addEventListener('click', () => setEmailView(flowSlot.hidden));
     owner.addEventListener(AUTH_DEMO_EVENT.STATUS_CHANGED, () => setEmailView(!flowSlot.hidden));
     flowSlot.querySelector(flow.form).addEventListener(AUTH_DEMO_EVENT.PASSWORD_STATUS, /** @param {CustomEvent} event */ event => {
-      if (event.detail.status === 'success' && owner.getAttribute('data-mpr-auth-status') === 'authenticated') {
-        setEmailView(false);
-      }
+      const { mode, status } = event.detail;
+      if (status === 'success' && SESSION_PASSWORD_MODES.includes(mode)) setEmailView(false);
     });
   }
   if (location.hash === '#diagnostics') requireElement(host, '#diagnostics').setAttribute('open', '');

@@ -87,6 +87,19 @@ test('workspace switches playlists independently of details and exercises select
   await expect(page.locator('#entity-demo-drawer')).toHaveAttribute('data-mpr-detail-drawer-open', 'true');
 });
 
+test('choosing the active section keeps the playlist, selection and search', async ({ page }) => {
+  await page.goto(WORKSPACE_URL);
+  await page.getByRole('button', { name: 'Live Cuts' }).click();
+  const checkbox = page.locator('[data-demo-video-select="live-opener"]');
+  await checkbox.check();
+  const search = page.getByRole('searchbox');
+  await search.fill('opener');
+  await page.locator('[data-mpr-sidebar-key="releases"]').click();
+  await expect(page.locator('#playlist-picker')).toHaveValue('live-cuts');
+  await expect(checkbox).toBeChecked();
+  await expect(search).toHaveValue('opener');
+});
+
 test('workspace ignores concurrent load-more clicks', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));

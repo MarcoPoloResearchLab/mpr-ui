@@ -23,6 +23,9 @@ const CHALLENGE_VIEWS = Object.freeze({
   'password-link-verify': AUTH_VIEW.ACCOUNT,
 });
 
+/** Password actions that create a session when they succeed. */
+export const SESSION_PASSWORD_MODES = Object.freeze(['login', 'verify-email', 'reset-complete']);
+
 const AUTH_DEMO_PATH = './tauth-demo.html';
 
 export const AUTH_DEMO_ASSET = Object.freeze({
