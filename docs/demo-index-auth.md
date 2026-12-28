@@ -19,7 +19,11 @@ npm run demo:serve
 
 Open `http://127.0.0.1:4177/`. The server sends `Cache-Control: no-store` for local demo assets.
 
-The overview links directly to the workspace. The workspace loads the bundled sample JSON over HTTP.
+The overview and workspace load the same [sample library](../demo/entity-workspace.json). Select a video and choose **Full workspace**. The URL carries the playlist and video IDs. The workspace highlights that video and leaves the checkboxes clear. Search covers loaded videos. The selection count includes videos hidden by a filter.
+
+On phones, use the section and playlist selectors. Select a title to open the detail drawer. Press Escape or use the close button to return to the title.
+
+Each gallery component has a direct link, such as [the detail drawer](../demo/components.html#mpr-detail-drawer). Use **Events** and **Markup** to inspect the example. The theme example runs in its own document so it can change colors independently of the site. The published site reads its version from the release marker and links to the matching source and documentation.
 Authentication starts on Providers. This view displays Google, Apple, and email options and records provider and email-mode intents locally. Sign-in and Account use the configured TAuth session and endpoints.
 
 ## HTTP TAuth stack
@@ -182,7 +186,7 @@ The demo uses `current-url` to return to the selected authentication view and pl
 
 ## Email and account demonstration
 
-The Sign-in view demonstrates five `<mpr-password-auth>` modes:
+In **Live sign-in**, choose **Continue with email** for the integrated form or **Email flows** for the five `<mpr-password-auth>` modes:
 
 - `login`
 - `signup`
