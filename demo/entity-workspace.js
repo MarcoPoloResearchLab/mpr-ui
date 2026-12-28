@@ -5,16 +5,22 @@ import { LIBRARY_TEXT as TEXT } from './constants.js';
 import { readLibrary, readLocation, videoList, workspaceLink } from './video-library.js';
 import { bindDrawer, statusLabel, videoDetails } from './video-details.js';
 
+/**
+ * @typedef {{clear(): void, setSelected(id: string, checked: boolean): void,
+ *   isSelected(id: string): boolean, getSelectedIds(): string[]}} VideoSelection
+ * @typedef {HTMLElement & {toggleSidebar(): void, collapsed: boolean}} WorkspaceLayout
+ */
+
 const byId = id => document.getElementById(id);
 const overview = document.body.dataset.demoPage === 'overview';
-const layout = byId('entity-demo-layout');
+const layout = /** @type {WorkspaceLayout} */ (byId('entity-demo-layout'));
 const sidebar = byId('entity-demo-sidebar');
-const playlistPicker = byId('playlist-picker');
-const sectionPicker = byId('section-picker');
+const playlistPicker = /** @type {HTMLSelectElement} */ (byId('playlist-picker'));
+const sectionPicker = /** @type {HTMLSelectElement} */ (byId('section-picker'));
 const workspace = byId('entity-demo-workspace');
-const search = byId('entity-demo-search-input');
+const search = /** @type {HTMLInputElement} */ (byId('entity-demo-search-input'));
 const list = byId('entity-demo-video-list');
-const fullLink = byId('full-workspace');
+const fullLink = /** @type {HTMLAnchorElement} */ (byId('full-workspace'));
 const phone = matchMedia('(max-width: 46rem)');
 
 function buttonWithCount(label, count) {
@@ -73,7 +79,8 @@ function updateAttribute(host, name, value) {
 function mountLibrary(library) {
   const query = new URLSearchParams(location.search);
   const initial = readLocation(library, query);
-  const selection = window.MPRUI.createSelectionState();
+  const { MPRUI } = /** @type {Window & typeof globalThis & {MPRUI: {createSelectionState(): VideoSelection}}} */ (window);
+  const selection = MPRUI.createSelectionState();
   const inspect = bindDrawer(byId('entity-demo-drawer'));
   let playlist = initial.playlist;
   let inspected = overview || query.has('video') ? initial.video : null;
@@ -85,7 +92,7 @@ function mountLibrary(library) {
 
   function renderInspection() {
     for (const card of list.children) {
-      const current = card.dataset.demoVideoId === inspected?.id;
+      const current = card.getAttribute('data-demo-video-id') === inspected?.id;
       card.toggleAttribute('selected', current);
       card.querySelector('button').setAttribute('aria-current', String(current));
     }
@@ -96,7 +103,7 @@ function mountLibrary(library) {
   }
 
   function renderRows() {
-    const focus = document.activeElement;
+    const focus = /** @type {HTMLElement} */ (document.activeElement);
     const term = overview ? '' : search.value;
     const selected = selection.getSelectedIds();
     const { videos, hiddenCount, loadedCount } = videoList(playlist, pages, term, selected);
@@ -116,7 +123,8 @@ function mountLibrary(library) {
     list.replaceChildren(...videos.map(video => videoCard(video, selection.isSelected(video.id))));
     renderInspection();
     if (focus.dataset.demoVideoSelect) {
-      list.querySelector('[data-demo-video-select="' + CSS.escape(focus.dataset.demoVideoSelect) + '"]')?.focus();
+      const checkbox = list.querySelector('[data-demo-video-select="' + CSS.escape(focus.dataset.demoVideoSelect) + '"]');
+      if (checkbox instanceof HTMLInputElement) checkbox.focus();
     } else if (focus.isConnected && document.activeElement !== focus) {
       focus.focus({ preventScroll: true });
     }
@@ -125,7 +133,7 @@ function mountLibrary(library) {
   function renderNavigation() {
     const current = overview ? playlist.id : playlist.sectionKey;
     for (const button of sidebar.querySelectorAll('[data-mpr-sidebar-key]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.mprSidebarKey === current));
+      button.setAttribute('aria-pressed', String(button.getAttribute('data-mpr-sidebar-key') === current));
     }
     const options = overview ? library.playlists : sectionPlaylists(current);
     playlistPicker.replaceChildren(...options.map(entry => new Option(entry.title, entry.id)));
@@ -138,7 +146,7 @@ function mountLibrary(library) {
       rail.replaceChildren(...options.map(playlistTile));
     }
     for (const tile of rail.children) {
-      tile.querySelector('button').setAttribute('aria-pressed', String(tile.dataset.playlistId === playlist.id));
+      tile.querySelector('button').setAttribute('aria-pressed', String(tile.getAttribute('data-playlist-id') === playlist.id));
     }
   }
 
@@ -166,14 +174,16 @@ function mountLibrary(library) {
     button.dataset.mprSidebarKey = key;
     return button;
   }));
-  sidebar.addEventListener('mpr-sidebar-nav:change', ({ detail }) => {
+  sidebar.addEventListener('mpr-sidebar-nav:change', /** @param {CustomEvent} event */ event => {
+    const { detail } = event;
     if (overview) choosePlaylist(detail.key);
     else changePlaylist(sectionPlaylists(detail.key)[0]);
   });
   sidebar.setAttribute('dense', 'true');
   playlistPicker.addEventListener('change', () => choosePlaylist(playlistPicker.value));
   list.addEventListener('click', event => {
-    const trigger = event.target.closest('[data-video-id]');
+    const target = /** @type {Element} */ (event.target);
+    const trigger = /** @type {HTMLButtonElement} */ (target.closest('[data-video-id]'));
     if (!trigger) return;
     inspected = findVideo(trigger.dataset.videoId);
     renderInspection();
@@ -185,8 +195,9 @@ function mountLibrary(library) {
     sectionPicker.replaceChildren(...library.sections.map(section => new Option(section.label, section.key)));
     sectionPicker.addEventListener('change', () => changePlaylist(sectionPlaylists(sectionPicker.value)[0]));
     byId('entity-demo-rail-items').addEventListener('click', event => {
-      const tile = event.target.closest('[data-playlist-id]');
-      if (tile) choosePlaylist(tile.dataset.playlistId);
+      const target = /** @type {Element} */ (event.target);
+      const tile = target.closest('[data-playlist-id]');
+      if (tile) choosePlaylist(tile.getAttribute('data-playlist-id'));
     });
     const toggle = byId('entity-demo-sidebar-toggle');
     toggle.addEventListener('click', () => {
@@ -196,7 +207,8 @@ function mountLibrary(library) {
       toggle.setAttribute('aria-expanded', String(!layout.collapsed));
     });
     search.addEventListener('input', renderRows);
-    list.addEventListener('change', ({ target }) => {
+    list.addEventListener('change', event => {
+      const target = /** @type {HTMLInputElement} */ (event.target);
       selection.setSelected(target.dataset.demoVideoSelect, target.checked);
       renderRows();
     });
@@ -217,7 +229,7 @@ function mountLibrary(library) {
         pending = 0;
         renderRows();
         const added = list.querySelector('[data-video-id="' + CSS.escape(firstNewId) + '"]');
-        if (added) added.focus();
+        if (added instanceof HTMLButtonElement) added.focus();
         else search.focus();
       });
     });
