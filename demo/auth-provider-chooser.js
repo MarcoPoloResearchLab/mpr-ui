@@ -25,14 +25,14 @@ const MAX_EVENT_ENTRIES = 10;
  */
 export function bindProviderPreview(preview) {
   const chooser = preview.querySelector('mpr-auth-provider-chooser');
-  const layoutPicker = preview.querySelector('[data-auth-provider-variant]');
+  const layoutPicker = /** @type {HTMLSelectElement} */ (preview.querySelector('[data-auth-provider-variant]'));
   const eventLog = preview.querySelector('#provider-demo-event-log');
   if (!chooser || !(layoutPicker instanceof HTMLSelectElement) || !eventLog) {
     throw new Error('Missing provider preview controls');
   }
 
   const markup = preview.querySelector('#provider-demo-markup');
-  const back = preview.querySelector('[data-back-providers]');
+  const back = /** @type {HTMLButtonElement} */ (preview.querySelector('[data-back-providers]'));
   bindInspector(preview.querySelector('[data-inspector]'));
   const declaration = document.createElement('mpr-auth-provider-chooser');
 
@@ -50,7 +50,8 @@ export function bindProviderPreview(preview) {
   layoutPicker.addEventListener('change', applyLayout);
   back.addEventListener('click', () => {
     applyLayout();
-    chooser.querySelector('[data-mpr-auth-provider="email"]').focus();
+    const email = /** @type {HTMLButtonElement} */ (chooser.querySelector('[data-mpr-auth-provider="email"]'));
+    email.focus();
   });
 
   for (const eventType of PROVIDER_EVENT_TYPES) {
