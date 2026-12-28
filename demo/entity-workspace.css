@@ -22,6 +22,12 @@
   padding: .55rem;
   border-radius: var(--demo-control-radius);
 }
+#entity-demo-sidebar-items button {
+  font-size: .8125rem;
+  line-height: 1.25;
+  min-height: 2.25rem;
+  padding-block: .4rem;
+}
 #entity-demo-sidebar-items span, #entity-demo-rail-items span,
 #video-count, .library-links { color: var(--demo-muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
 #entity-demo-sidebar-items button:hover, #entity-demo-rail-items button:hover {
