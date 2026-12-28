@@ -324,6 +324,8 @@ test('the gallery navigates by component and displays live drawer events and mar
   await expect(page.locator('#gallery-events')).toContainText('mpr-detail-drawer:close');
   await page.getByRole('button', { name: 'Markup' }).click();
   await expect(page.locator('#gallery-markup')).toContainText('placement="left"');
+  await expect(page.locator('#gallery-markup')).toContainText('Studio briefing');
+  await expect(page.locator('#gallery-stage')).toContainText('7:21');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#component-picker').selectOption('mpr-settings');
   await expect(page).toHaveURL(/#mpr-settings$/);
