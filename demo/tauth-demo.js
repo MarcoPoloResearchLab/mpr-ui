@@ -156,15 +156,18 @@ function mountLiveDemo(host, route, flow) {
       flowSlot.hidden = !expanded;
       ownerSlot.hidden = expanded;
       toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.textContent = expanded ? AUTH_DEMO_TEXT.providers : AUTH_DEMO_TEXT.emailFlows;
+      const signedIn = owner.getAttribute('data-mpr-auth-status') === 'authenticated';
+      const backLabel = signedIn ? AUTH_DEMO_TEXT.session : AUTH_DEMO_TEXT.providers;
+      toggle.textContent = expanded ? backLabel : AUTH_DEMO_TEXT.emailFlows;
+      toggle.hidden = signedIn && !expanded;
     }
-    toggle.hidden = false;
     setEmailView(route.challenge !== null || location.hash === '#email-flows');
     toggle.addEventListener('click', () => setEmailView(flowSlot.hidden));
-    owner.addEventListener(AUTH_DEMO_EVENT.STATUS_CHANGED, () => {
-      const signedIn = owner.getAttribute('data-mpr-auth-status') === 'authenticated';
-      if (signedIn) setEmailView(false);
-      toggle.hidden = signedIn;
+    owner.addEventListener(AUTH_DEMO_EVENT.STATUS_CHANGED, () => setEmailView(!flowSlot.hidden));
+    flowSlot.querySelector(flow.form).addEventListener(AUTH_DEMO_EVENT.PASSWORD_STATUS, event => {
+      if (event.detail.status === 'success' && owner.getAttribute('data-mpr-auth-status') === 'authenticated') {
+        setEmailView(false);
+      }
     });
   }
   if (location.hash === '#diagnostics') requireElement(host, '#diagnostics').setAttribute('open', '');
