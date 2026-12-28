@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Components · MPR UI</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="../mpr-ui.css" />
+    <link rel="stylesheet" href="./demo.css" />
+    <link rel="stylesheet" href="./entity-workspace.css" />
+    <link rel="stylesheet" href="./components.css" />
+    <script type="module" src="./demo.js"></script>
+    <script type="module" src="./components.js"></script>
+    <script defer src="../mpr-ui.js"></script>
+  </head>
+  <body class="demo-site" data-demo-page="components">
+    <header class="demo-header" data-demo-header></header>
+
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Components</h1>
+        <p>Choose a component to try it, inspect the markup, and see its events.</p>
+      </header>
+
+      <select class="demo-select" id="component-picker" aria-label="Component"></select>
+      <mpr-workspace-layout class="demo-panel" id="gallery-layout" sidebar-width="14rem" stacked-breakpoint="46rem">
+        <mpr-sidebar-nav slot="sidebar" label="Components">
+          <nav id="component-list" aria-label="Component index"></nav>
+        </mpr-sidebar-nav>
+        <section slot="content" aria-labelledby="gallery-name">
+          <header class="demo-panel-heading">
+            <h2 id="gallery-name"></h2>
+            <a id="gallery-reference">Reference</a>
+          </header>
+          <div class="demo-panel-body gallery-specimen">
+            <p id="gallery-guide" class="demo-muted"></p>
+            <div id="gallery-controls" class="demo-controls"></div>
+            <div id="gallery-stage"></div>
+            <div class="demo-controls" data-inspector>
+              <button class="demo-button" type="button" aria-controls="gallery-events" aria-pressed="true">Events</button>
+              <button class="demo-button" type="button" aria-controls="gallery-markup" aria-pressed="false">Markup</button>
+            </div>
+            <ol id="gallery-events" aria-live="polite"></ol>
+            <pre id="gallery-markup" hidden></pre>
+            <a id="gallery-example" hidden></a>
+          </div>
+        </section>
+      </mpr-workspace-layout>
+      <p id="gallery-error" role="alert" hidden>That component is unavailable. Choose another from the list.</p>
+    </main>
+    <footer class="demo-footer" data-demo-footer></footer>
+    <div id="gallery-overlay"></div>
+    <template id="menu-controls">
+      <label for="gallery-placement">Placement</label>
+      <select id="gallery-placement" class="demo-select">
+        <option value="bottom">Below trigger</option>
+        <option value="top">Above trigger</option>
+      </select>
+    </template>
+    <template id="drawer-controls">
+      <label for="gallery-placement">Placement</label>
+      <select id="gallery-placement" class="demo-select">
+        <option value="right">Right</option>
+        <option value="left">Left</option>
+      </select>
+    </template>
+    <template id="theme-controls">
+      <label for="gallery-theme-kind">Theme control</label>
+      <select id="gallery-theme-kind" class="demo-select">
+        <option value="switch">Switch</option>
+        <option value="cycle">Cycle</option>
+        <option value="quadrant">Quadrant</option>
+      </select>
+    </template>
+    <template id="theme-document">
+      <link rel="stylesheet" href="../mpr-ui.css" />
+      <link rel="stylesheet" href="./demo.css" />
+      <link rel="stylesheet" href="./components.css" />
+      <script defer src="../mpr-ui.js"></script>
+      <div id="gallery-theme-preview" class="gallery-theme-preview">
+        <div><strong>Launch Queue</strong><p class="gallery-theme-context">Video library</p></div>
+        <mpr-theme-toggle id="gallery-theme-toggle" aria-label="Change preview theme"></mpr-theme-toggle>
+        <div class="gallery-theme-row"><span>Caption walkthrough</span><span class="gallery-theme-status">Ready</span></div>
+      </div>
+    </template>
+    <template data-component="mpr-dropdown" data-category="Navigation" data-guide="Open the menu and expand Tools to compare all three section modes." data-controls="menu-controls">
+      <mpr-dropdown
+        id="gallery-dropdown"
+        menu='{
+          "label": "Explore products",
+          "placement": "bottom",
+          "sections": [
+            { "id": "platform", "label": "Platform", "mode": "static", "links": [
+              { "label": "MPR Lab", "href": "https://mprlab.com", "target": "_blank" }
+            ] },
+            { "id": "products", "label": "Products", "mode": "expanded", "links": [
+              { "label": "LoopAware", "href": "https://loopaware.mprlab.com", "target": "_blank" },
+              { "label": "Gravity Notes", "href": "https://gravity.mprlab.com", "target": "_blank" }
+            ] },
+            { "id": "tools", "label": "Tools", "mode": "collapsed", "links": [
+              { "label": "Prompt Bubbles", "href": "https://prompts.mprlab.com", "target": "_blank" }
+            ] }
+          ]
+        }'
+      ></mpr-dropdown>
+    </template>
+    <template data-component="mpr-header" data-category="Navigation" data-guide="Follow a link in this compact application header.">
+      <mpr-header
+        id="gallery-header"
+        brand-label="Video library"
+        brand-href="./entity-workspace.html"
+        horizontal-links='{
+          "alignment": "right",
+          "links": [
+            { "label": "Workspace", "href": "./entity-workspace.html" },
+            { "label": "Components", "href": "./components.html" }
+          ]
+        }'
+        sticky="false"
+        size="small"
+      ></mpr-header>
+    </template>
+    <template data-component="mpr-footer" data-category="Navigation" data-guide="Open Library links to see the menu appear above the footer.">
+      <mpr-footer
+        id="gallery-footer"
+        prefix-text="Video library"
+        privacy-link-hidden="true"
+        theme-config='{"enabled":false}'
+        menu='{
+          "label": "Library links",
+          "placement": "top",
+          "sections": [
+            { "id": "demos", "label": "Demos", "mode": "static", "links": [
+              { "label": "Workspace", "href": "./entity-workspace.html" },
+              { "label": "Authentication", "href": "./tauth-demo.html" }
+            ] }
+          ]
+        }'
+        sticky="false"
+        size="small"
+      ></mpr-footer>
+    </template>
+    <template data-component="mpr-theme-toggle" data-category="Appearance" data-guide="Change the theme inside the example. The site keeps its own setting." data-controls="theme-controls">
+      <iframe id="theme-example" title="Theme preview"></iframe>
+    </template>
+    <template data-component="mpr-settings" data-category="Content" data-guide="Open Playback preferences to see its custom panel.">
+      <mpr-settings label="Playback preferences">
+        <dl slot="panel" class="gallery-preferences">
+          <div><dt>Speed</dt><dd>1×</dd></div>
+          <div><dt>Captions</dt><dd>On</dd></div>
+        </dl>
+      </mpr-settings>
+    </template>
+    <template data-component="mpr-sites" data-category="Content" data-guide="Choose a project from the network directory.">
+      <mpr-sites
+        heading="MPR Lab network"
+        variant="list"
+        links='[
+          { "label": "MPR Lab", "url": "https://mprlab.com", "target": "_blank" },
+          { "label": "LoopAware", "url": "https://loopaware.mprlab.com", "target": "_blank" },
+          { "label": "Gravity Notes", "url": "https://gravity.mprlab.com", "target": "_blank" }
+        ]'
+      ></mpr-sites>
+    </template>
+    <template data-component="mpr-band" data-category="Content" data-guide="Group project cards with a shared color palette.">
+      <mpr-band
+        class="gallery-band"
+        category="tools"
+        theme='{
+          "background": "var(--demo-canvas)",
+          "panel": "var(--demo-surface-elevated)",
+          "text": "var(--demo-text)",
+          "muted": "var(--demo-muted)",
+          "accent": "var(--demo-blue)",
+          "border": "var(--demo-border)"
+        }'
+      >
+        <mpr-card
+          card='{
+            "id": "gravity-notes",
+            "title": "Gravity Notes",
+            "description": "A note-taking app from Marco Polo Research Lab.",
+            "status": "production",
+            "url": "https://gravity.mprlab.com"
+          }'
+        ></mpr-card>
+      </mpr-band>
+    </template>
+    <template data-component="mpr-card" data-category="Content" data-guide="Show a project description, status, and link.">
+      <mpr-card
+        card='{
+          "id": "gravity-notes",
+          "title": "Gravity Notes",
+          "description": "A note-taking app from Marco Polo Research Lab.",
+          "status": "production",
+          "url": "https://gravity.mprlab.com"
+        }'
+      ></mpr-card>
+    </template>
+    <template data-component="mpr-legal-document" data-category="Content" data-guide="Read a sample privacy notice with an application name and service description.">
+      <mpr-legal-document
+        type="privacy"
+        product-name="MPR UI Component Gallery"
+        service-data-description="component preferences and local demo interactions"
+        effective-date-text="Demonstration copy"
+      ></mpr-legal-document>
+    </template>
+    <template data-component="mpr-auth-provider-chooser" data-category="Authentication" data-guide="Choose a provider to see its event. Use sample values only." data-example="./tauth-demo.html">
+      <mpr-auth-provider-chooser providers='["apple","google","email"]'></mpr-auth-provider-chooser>
+    </template>
+    <template data-component="mpr-login-button" data-category="Authentication" data-guide="Try the standalone sign-in control." data-live data-example="./tauth-demo.html?view=sign-in&amp;surface=standalone">
+      <mpr-login-button id="demo-auth-owner" button-size="medium"></mpr-login-button>
+    </template>
+    <template data-component="mpr-password-auth" data-category="Authentication" data-guide="Open the email flow picker to try the five password forms." data-live data-example="./tauth-demo.html?view=sign-in#email-flows">
+      <mpr-password-auth mode="login" auth-target="#demo-auth-owner"></mpr-password-auth>
+    </template>
+    <template data-component="mpr-account-panel" data-category="Authentication" data-guide="Sign in to change your profile and manage linked sign-in methods." data-live data-example="./tauth-demo.html?view=account">
+      <mpr-account-panel auth-target="#demo-auth-owner" action="name-change"></mpr-account-panel>
+    </template>
+    <template data-component="mpr-auth-diagnostics" data-category="Authentication" data-guide="Inspect the current session without displaying credentials." data-live data-example="./tauth-demo.html?view=account#diagnostics">
+      <mpr-auth-diagnostics auth-target="#demo-auth-owner"></mpr-auth-diagnostics>
+    </template>
+    <template data-component="mpr-user" data-category="Authentication" data-guide="Sign in to open the user menu and settings." data-live data-example="./tauth-demo.html?view=sign-in#user-menu">
+      <mpr-user auth-target="#demo-auth-owner" display-mode="avatar"></mpr-user>
+    </template>
+    <template data-component="mpr-workspace-layout" data-category="Workspace" data-guide="Hide or show the section list without leaving the workspace." data-example="./entity-workspace.html">
+      <mpr-workspace-layout sidebar-width="7rem">
+        <strong slot="sidebar">Releases</strong>
+        <button slot="content" type="button" class="demo-button">Toggle sections</button>
+      </mpr-workspace-layout>
+    </template>
+    <template data-component="mpr-sidebar-nav" data-category="Workspace" data-guide="Select a section and inspect its change event." data-example="./entity-workspace.html">
+      <mpr-sidebar-nav label="Sections">
+        <button data-mpr-sidebar-key="releases" aria-current="page">Releases</button>
+        <button data-mpr-sidebar-key="research">Research</button>
+        <button data-mpr-sidebar-key="archive">Archive</button>
+      </mpr-sidebar-nav>
+    </template>
+    <template data-component="mpr-entity-rail" data-category="Workspace" data-guide="Scroll through playlists using the arrow controls." data-example="./entity-workspace.html">
+      <mpr-entity-rail label="Playlists">
+        <mpr-entity-tile><strong slot="title">Launch Queue</strong></mpr-entity-tile>
+        <mpr-entity-tile><strong slot="title">Live Cuts</strong></mpr-entity-tile>
+        <mpr-entity-tile><strong slot="title">Community Highlights</strong></mpr-entity-tile>
+        <mpr-entity-tile><strong slot="title">Sponsor Reads</strong></mpr-entity-tile>
+      </mpr-entity-rail>
+    </template>
+    <template data-component="mpr-entity-tile" data-category="Workspace" data-guide="Press the playlist title to change its selected state." data-example="./entity-workspace.html">
+      <mpr-entity-tile>
+        <button slot="title" class="demo-button" aria-pressed="false">Launch Queue</button>
+        <span slot="meta">6 videos</span>
+      </mpr-entity-tile>
+    </template>
+    <template data-component="mpr-entity-workspace" data-category="Workspace" data-guide="Request another page of videos and inspect the load event." data-example="./entity-workspace.html">
+      <mpr-entity-workspace can-load-more="true">
+        <strong slot="heading">Launch Queue</strong>
+        <div slot="list">Studio briefing</div>
+      </mpr-entity-workspace>
+    </template>
+    <template data-component="mpr-entity-card" data-category="Workspace" data-guide="Select the video to highlight its card." data-example="./entity-workspace.html">
+      <mpr-entity-card layout="tile" density="compact">
+        <input slot="select" type="checkbox" aria-label="Select video" />
+        <strong slot="title">Studio briefing</strong>
+        <span slot="meta">7:21 · 28.4K views</span>
+      </mpr-entity-card>
+    </template>
+    <template data-component="mpr-detail-drawer" data-category="Workspace" data-guide="Choose a side, then open the video details. Press Escape to return." data-example="./entity-workspace.html" data-controls="drawer-controls">
+      <mpr-detail-drawer heading="Video details" placement="right">
+        <div slot="body"></div>
+      </mpr-detail-drawer>
+    </template>
+  </body>
+</html>

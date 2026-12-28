@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>MPR UI</title>
+    <link rel="stylesheet" href="./mpr-ui.css" />
+    <link rel="stylesheet" href="./demo/demo.css" />
+    <link rel="stylesheet" href="./demo/entity-workspace.css" />
+    <script defer src="./mpr-ui.js"></script>
+    <script type="module" src="./demo/demo.js"></script>
+    <script type="module" src="./demo/entity-workspace.js"></script>
+  </head>
+  <body class="demo-site" data-demo-page="overview">
+    <header class="demo-header" data-demo-header></header>
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Web components for MPR Lab apps</h1>
+        <p>Choose a playlist and a video to inspect its details.</p>
+      </header>
+      <p id="entity-demo-loading" role="status">Loading the video library…</p>
+      <p id="entity-demo-error" role="alert" hidden>The video library could not load this selection.</p>
+      <section id="entity-demo-loaded" class="demo-panel" aria-label="Video library" hidden>
+        <header class="demo-panel-heading">
+          <h2>Video library <span class="demo-muted">Sample data</span></h2>
+          <a id="full-workspace" class="demo-button demo-button--primary" href="./demo/entity-workspace.html">Full workspace</a>
+        </header>
+        <mpr-workspace-layout id="entity-demo-layout" sidebar-width="12rem" stacked-breakpoint="46rem">
+          <mpr-sidebar-nav id="entity-demo-sidebar" slot="sidebar" label="Playlists">
+            <div class="library-sidebar">
+              <h3 class="demo-caption">Playlists</h3>
+              <div id="entity-demo-sidebar-items"></div>
+            </div>
+          </mpr-sidebar-nav>
+          <div slot="content" class="preview-content">
+            <div class="preview-list">
+              <select id="playlist-picker" class="demo-select" aria-label="Playlist"></select>
+              <div class="preview-count"><h3 class="demo-caption">Videos</h3><span id="video-count"></span></div>
+              <div id="entity-demo-video-list"></div>
+            </div>
+            <section id="video-preview" aria-label="Video details" aria-live="polite"></section>
+          </div>
+        </mpr-workspace-layout>
+      </section>
+      <nav class="library-links" aria-label="Components in this example">
+        <span class="demo-caption">Built with</span>
+        <a href="./demo/components.html#mpr-workspace-layout">mpr-workspace-layout</a>
+        <a href="./demo/components.html#mpr-sidebar-nav">mpr-sidebar-nav</a>
+        <a href="./demo/components.html#mpr-entity-card">mpr-entity-card</a>
+        <a href="./demo/components.html">All components</a>
+      </nav>
+    </main>
+    <mpr-detail-drawer id="entity-demo-drawer" heading="Details"><div slot="body" id="entity-demo-drawer-body"></div></mpr-detail-drawer>
+    <footer class="demo-footer" data-demo-footer></footer>
+  </body>
+</html>

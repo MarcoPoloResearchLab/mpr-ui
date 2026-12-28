@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Workspace · MPR UI</title>
+    <link rel="stylesheet" href="../mpr-ui.css" />
+    <link rel="stylesheet" href="./demo.css" />
+    <link rel="stylesheet" href="./entity-workspace.css" />
+    <script defer src="../mpr-ui.js"></script>
+    <script type="module" src="./demo.js"></script>
+    <script type="module" src="./entity-workspace.js"></script>
+  </head>
+  <body class="demo-site" data-demo-page="workspace">
+    <header class="demo-header" data-demo-header></header>
+    <main id="demo-main" class="demo-frame demo-main" tabindex="-1">
+      <header class="demo-intro">
+        <h1>Video library</h1>
+        <p>Select a video title for details. Use checkboxes to select multiple videos.</p>
+        <nav aria-label="Workspace resources">
+          <a href="./entity-workspace.json">Sample data</a>
+          <a href="./components.html#mpr-entity-workspace">Component reference</a>
+        </nav>
+      </header>
+      <p id="entity-demo-loading" role="status">Loading the video library…</p>
+      <p id="entity-demo-error" role="alert" hidden>The video library could not load this selection.</p>
+      <section id="entity-demo-loaded" class="demo-panel" aria-label="Video library" hidden>
+        <mpr-workspace-layout id="entity-demo-layout" sidebar-width="10rem" stacked-breakpoint="46rem">
+          <mpr-sidebar-nav id="entity-demo-sidebar" slot="sidebar" label="Workspace sections">
+            <div class="library-sidebar">
+              <h2 class="demo-caption">Sections</h2>
+              <div id="entity-demo-sidebar-items"></div>
+            </div>
+          </mpr-sidebar-nav>
+          <div slot="content" class="workspace-content">
+            <div class="playlist-row">
+              <button id="entity-demo-sidebar-toggle" type="button" aria-expanded="true" aria-controls="entity-demo-sidebar" aria-label="Hide sections" title="Hide sections"></button>
+              <mpr-entity-rail id="entity-demo-rail" label="Playlists">
+                <div id="entity-demo-rail-items"></div>
+              </mpr-entity-rail>
+            </div>
+            <div class="library-pickers">
+              <select id="section-picker" aria-label="Section" class="demo-select"></select>
+              <select id="playlist-picker" aria-label="Playlist" class="demo-select"></select>
+            </div>
+            <mpr-entity-workspace id="entity-demo-workspace" selection-count="0">
+              <div slot="toolbar" class="library-toolbar">
+                <input id="entity-demo-search-input" aria-label="Search loaded videos" placeholder="Search loaded videos" type="search" autocomplete="off" />
+                <span id="video-count" role="status"></span>
+                <button id="entity-demo-open-playlist" type="button" class="demo-button">Playlist details</button>
+              </div>
+              <div slot="bulk-actions" id="selection-actions" hidden>
+                <span id="selection-count" role="status"></span>
+                <button id="entity-demo-open-selected" type="button" class="demo-button">Inspect first selected</button>
+                <button id="entity-demo-clear-selection" type="button" class="demo-button">Clear selection</button>
+              </div>
+              <div slot="list" id="entity-demo-video-list"></div>
+              <p slot="empty" class="demo-muted">No loaded videos match. Change the search or choose another playlist.</p>
+            </mpr-entity-workspace>
+          </div>
+        </mpr-workspace-layout>
+      </section>
+    </main>
+    <mpr-detail-drawer id="entity-demo-drawer" heading="Details"><div slot="body" id="entity-demo-drawer-body"></div></mpr-detail-drawer>
+    <footer class="demo-footer" data-demo-footer></footer>
+  </body>
+</html>
