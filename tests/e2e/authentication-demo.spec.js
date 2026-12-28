@@ -459,3 +459,16 @@ test('session restoration leaves an explicit email challenge visible', async ({ 
   await verify.click();
   await expect(page.locator('[data-auth-owner-slot]')).toBeVisible();
 });
+
+test('the header email form fits the narrowest phone viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await stubAuthDemo(page);
+  await visitAuthDemo(page, AUTH_URL + '?view=sign-in');
+  const owner = page.locator('#demo-auth-owner');
+  await owner.getByRole('button', { name: 'Continue with email' }).click();
+  const popup = owner.locator('[data-mpr-auth-email-panel]');
+  await expect(popup).toBeVisible();
+  const bounds = await popup.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+});
