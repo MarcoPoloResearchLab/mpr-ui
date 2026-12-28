@@ -1,5 +1,7 @@
 // @ts-check
 
+import { bindInspector } from './demo.js';
+
 const ALL_PROVIDERS = Object.freeze(['apple', 'google', 'email']);
 const CHOOSER_LAYOUTS = Object.freeze({
   stack: { variant: 'stack', providers: ALL_PROVIDERS },
@@ -29,10 +31,26 @@ export function bindProviderPreview(preview) {
     throw new Error('Missing provider preview controls');
   }
 
-  layoutPicker.addEventListener('change', () => {
+  const markup = preview.querySelector('#provider-demo-markup');
+  const back = preview.querySelector('[data-back-providers]');
+  bindInspector(preview.querySelector('[data-inspector]'));
+  const declaration = document.createElement('mpr-auth-provider-chooser');
+
+  function applyLayout() {
     const layout = CHOOSER_LAYOUTS[layoutPicker.value];
-    chooser.setAttribute('variant', layout.variant);
-    chooser.setAttribute('providers', JSON.stringify(layout.providers));
+    chooser.removeAttribute('data-mpr-auth-provider-selected');
+    for (const element of [chooser, declaration]) {
+      element.setAttribute('variant', layout.variant);
+      element.setAttribute('providers', JSON.stringify(layout.providers));
+    }
+    markup.textContent = declaration.outerHTML;
+    back.hidden = true;
+  }
+  applyLayout();
+  layoutPicker.addEventListener('change', applyLayout);
+  back.addEventListener('click', () => {
+    applyLayout();
+    chooser.querySelector('[data-mpr-auth-provider="email"]').focus();
   });
 
   for (const eventType of PROVIDER_EVENT_TYPES) {
@@ -41,11 +59,13 @@ export function bindProviderPreview(preview) {
       eventLog.querySelector('[data-provider-event-empty]')?.remove();
 
       const entry = preview.ownerDocument.createElement('li');
-      entry.textContent = event.type + ' ' + JSON.stringify(event.detail);
-      eventLog.append(entry);
+      const { provider, mode } = event.detail;
+      if (event.type === 'mpr-auth-provider:select') back.hidden = provider !== 'email';
+      entry.textContent = [event.type, provider, mode].filter(Boolean).join(' · ');
+      eventLog.prepend(entry);
 
       if (eventLog.children.length > MAX_EVENT_ENTRIES) {
-        eventLog.firstElementChild?.remove();
+        eventLog.lastElementChild?.remove();
       }
     });
   }
