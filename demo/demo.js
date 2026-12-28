@@ -40,6 +40,12 @@ const docs = createLink(DEMO_TEXT.docs, null);
 navigation.append(docs);
 const skipLink = createLink(DEMO_TEXT.skip, '#demo-main');
 skipLink.className = 'demo-skip-link';
+skipLink.addEventListener('click', event => {
+  event.preventDefault();
+  const main = document.getElementById('demo-main');
+  main.focus({ preventScroll: true });
+  main.scrollIntoView();
+});
 const frame = document.createElement('div');
 frame.className = 'demo-frame demo-chrome-inner';
 frame.append(identity, navigation);
