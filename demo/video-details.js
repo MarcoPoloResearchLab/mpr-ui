@@ -59,7 +59,7 @@ function playlistDetails(playlist) {
 
 /** Keep the page inert while the MPR drawer owns focus, including dismissal by Escape. */
 export function bindDrawer(drawer) {
-  const background = document.querySelectorAll('[data-demo-header], #demo-main, [data-demo-footer]');
+  const background = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-demo-header], #demo-main, [data-demo-footer]'));
   let opener;
   drawer.addEventListener('mpr-detail-drawer:open', () => {
     background.forEach(element => { element.inert = true; });
