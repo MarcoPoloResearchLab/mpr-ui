@@ -125,3 +125,23 @@ mpr-account-panel[action="unlink"][data-mpr-account-panel-status="empty"] ~ .aut
     border-block-start: 1px solid var(--demo-border);
   }
 }
+
+[data-auth-preview] .auth-demo-columns { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+[data-auth-preview] .auth-demo-stack, .auth-demo-side { grid-template-columns: minmax(0, 1fr); }
+#provider-demo-all { width: min(100%, 23rem); }
+#provider-demo-markup, .auth-demo-events {
+  margin: 0;
+  width: 100%;
+  white-space: pre-wrap;
+  font: .8125rem/1.5 ui-monospace, monospace;
+  max-height: 17rem;
+  overflow: auto;
+}
+[data-auth-flow-slot] { width: 100%; grid-template-columns: minmax(0, 1fr); }
+[data-auth-live]:has(#demo-auth-owner:not([data-mpr-auth-status="authenticated"]))
+  [data-auth-flow-slot]:has(mpr-account-panel) label.auth-demo-control { display: none; }
+@media (max-width: 44rem) {
+  [data-auth-preview] .auth-demo-columns { grid-template-columns: minmax(0, 1fr); }
+  .auth-demo-tabs { display: grid; grid-template-columns: auto auto auto; }
+  .auth-demo-tabs .demo-button { padding-inline: .25rem; font-size: clamp(.69rem, 3.35vw, .84rem); justify-content: center; }
+}
